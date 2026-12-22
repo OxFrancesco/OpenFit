@@ -42,7 +42,7 @@ export async function readJson(request: Request): Promise<unknown> {
   }
 
   try {
-    return request.json();
+    return await request.json();
   } catch {
     throw new HttpError(400, "Expected a JSON request body");
   }

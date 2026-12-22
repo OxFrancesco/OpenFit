@@ -8,7 +8,8 @@
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
     "test": "bun test src",
-    "types": "bun ./node_modules/wrangler/bin/wrangler.js types"
+    "test:agent": "node --test test/agent.test.mjs",
+    "types": "wrangler types"
   },
   "dependencies": {
     "agents": "0.17.0"

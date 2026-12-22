@@ -1,13 +1,19 @@
+import { CLOUD_PROVIDER_IDS, CLOUD_PROVIDERS, isCloudProviderId, type CloudProviderId } from "../../../shared/wearable-providers";
 import { secureEqual } from "./crypto";
 import { HttpError } from "./http";
+import { PROVIDER_MODULES } from "./providers";
+import { ReauthRequired } from "./providers/http";
+import type { ProviderCredential, ProviderEnv } from "./providers/types";
 
-export const FITNESS_PROVIDERS = ["strava", "garmin"] as const;
+export type { ProviderCredential } from "./providers/types";
 
-export type FitnessProvider = (typeof FITNESS_PROVIDERS)[number];
-export type FitnessConnectionState = "connected" | "disconnected" | "unavailable";
+export const FITNESS_PROVIDERS = CLOUD_PROVIDER_IDS;
+
+export type FitnessProvider = CloudProviderId;
+export type FitnessConnectionState = "connected" | "disconnected" | "reauth-required" | "unavailable";
 export type FitnessUnavailableReason = "approval-required" | "not-configured" | "policy-disabled";
 
-export type FitnessOAuthEnv = {
+export type FitnessOAuthEnv = ProviderEnv & {
   GARMIN_AUTHORIZATION_URL?: string;
   GARMIN_CLIENT_ID?: string;
   GARMIN_CLIENT_SECRET?: string;
@@ -37,18 +43,8 @@ export type StoredFitnessConnection = {
   credential: unknown;
   externalAccountLabel?: string;
   grantedScopes: string[];
-};
-
-export type ProviderCredential = {
-  accessToken: string;
-  expiresAt?: number;
-  externalAccountId: string;
-  externalAccountLabel?: string;
-  grantedScopes: string[];
-  provider: FitnessProvider;
-  refreshToken: string;
-  tokenType?: string;
-  version: 1;
+  /** Set when the provider refused our token; the user has to connect again. */
+  reauthRequired?: boolean;
 };
 
 export type FitnessOAuthStartInput = {
@@ -89,7 +85,7 @@ export type OAuthTransaction = {
   state: string;
 };
 
-type Fetch = typeof fetch;
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 type OAuthTokenPayload = {
   accessToken: string;
@@ -109,7 +105,7 @@ const FITNESS_LINK_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const FITNESS_LINK_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
 
 export function parseFitnessProvider(value: string): FitnessProvider {
-  if (value === "strava" || value === "garmin") {
+  if (isCloudProviderId(value)) {
     return value;
   }
   throw new HttpError(404, "Fitness provider not found");
@@ -217,6 +213,11 @@ export function providerUnavailableReason(
   if (!present(env.TOKEN_ENCRYPTION_KEY) || env.TOKEN_ENCRYPTION_KEY.trim().length < 32) {
     return "not-configured";
   }
+  const module = PROVIDER_MODULES[provider];
+  if (module) {
+    const ready = module.requiredEnv.every((name) => (name === "GARMIN_PERSONAL_API_ENABLED" ? env[name] === "true" : present(env[name])));
+    return ready ? undefined : "not-configured";
+  }
   if (provider === "strava") {
     if (!present(env.STRAVA_CLIENT_ID) || !present(env.STRAVA_CLIENT_SECRET)) {
       return "not-configured";
@@ -256,7 +257,7 @@ export function connectionSummary(
       externalAccountLabel: connection.externalAccountLabel,
       grantedScopes: [...connection.grantedScopes],
       provider,
-      state: "connected"
+      state: connection.reauthRequired ? "reauth-required" : "connected"
     };
   }
   if (unavailableReason) {
@@ -293,6 +294,12 @@ export async function buildAuthorizationUrl(
   env: FitnessOAuthEnv
 ): Promise<string> {
   requireProviderAvailable(transaction.provider, env);
+
+  const module = PROVIDER_MODULES[transaction.provider];
+  if (module) {
+    if (!module.oauth) throw new HttpError(400, `${CLOUD_PROVIDERS[transaction.provider].name} connects with a key`);
+    return module.oauth.authorizationUrl({ env, redirectUri: transaction.redirectUri, state: transaction.state });
+  }
 
   if (transaction.provider === "strava") {
     const url = new URL(STRAVA_AUTHORIZATION_URL);
@@ -333,6 +340,10 @@ export async function exchangeAuthorizationCode(
   fetchImpl: Fetch = fetch
 ): Promise<ProviderCredential> {
   requireProviderAvailable(transaction.provider, env);
+  const module = PROVIDER_MODULES[transaction.provider];
+  if (module?.oauth) {
+    return module.oauth.exchange({ code, env, fetchImpl, redirectUri: transaction.redirectUri });
+  }
   if (transaction.provider === "strava") {
     return exchangeStravaCode(transaction, code, callbackScope, env, fetchImpl);
   }
@@ -344,6 +355,12 @@ export async function refreshProviderCredential(
   env: FitnessOAuthEnv,
   fetchImpl: Fetch = fetch
 ): Promise<ProviderCredential> {
+  const module = PROVIDER_MODULES[credential.provider];
+  if (module) {
+    if (!module.refresh) throw new ReauthRequired(CLOUD_PROVIDERS[credential.provider].name);
+    const { grantedScopes, ...token } = await module.refresh(credential, env, fetchImpl);
+    return { ...credential, ...token, grantedScopes: grantedScopes ?? credential.grantedScopes };
+  }
   // Existing users must remain able to rotate/revoke credentials even if a
   // partner or policy gate is later disabled. Only client configuration is
   // required for these cleanup paths.
@@ -383,6 +400,8 @@ export async function revokeProviderCredential(
   env: FitnessOAuthEnv,
   fetchImpl: Fetch = fetch
 ): Promise<void> {
+  const module = PROVIDER_MODULES[credential.provider];
+  if (module) return module.revoke(credential, env, fetchImpl);
   requireProviderClientConfigured(credential.provider, env);
   if (credential.provider === "strava") {
     const response = await fetchImpl(STRAVA_REVOKE_URL, {
@@ -436,7 +455,7 @@ export function parseProviderCredential(value: unknown, expectedProvider: Fitnes
     externalAccountLabel: optionalStoredString(input, "externalAccountLabel"),
     grantedScopes: [...grantedScopes],
     provider: expectedProvider,
-    refreshToken: requiredStoredString(input, "refreshToken"),
+    refreshToken: optionalStoredString(input, "refreshToken") ?? "",
     tokenType: optionalStoredString(input, "tokenType"),
     version: 1
   };
@@ -481,7 +500,7 @@ function requireProviderAvailable(provider: FitnessProvider, env: FitnessOAuthEn
       ? "Garmin partner approval is required"
       : unavailableReason === "policy-disabled"
         ? "Strava OAuth is disabled until policy approval is recorded"
-        : `${provider === "strava" ? "Strava" : "Garmin"} OAuth is not configured`;
+        : `${CLOUD_PROVIDERS[provider].name} is not configured`;
   throw new HttpError(503, message, { provider, unavailableReason });
 }
 
