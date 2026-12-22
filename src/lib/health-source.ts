@@ -5,6 +5,9 @@ import { canReadDeviceHealthInBackground, requestDeviceHealth, readDeviceHealth 
 import { healthWindow, deviceSnapshot } from './device-health-core';
 import { DEFAULT_CARD_IDS, DEFAULT_RING_IDS } from './metric-catalog';
 import type { HealthSnapshotOptions } from './health-data';
+import { deviceProvidesMetric } from './supported-health-metrics';
+import { mergeWearables } from './wearable-merge';
+import { hasWearableRecords, listWearableRecords } from './wearable-store';
 export { canReadDeviceHealthInBackground, healthSourceName, openHealthSettings } from './device-health';
 const KEY = 'openfit.device-health-owner.v1';
 export async function isHealthEnabled() {
@@ -22,14 +25,24 @@ export async function connectDeviceHealth() {
 export async function disconnectDeviceHealth() {
   if (Platform.OS !== 'web') await SecureStore.deleteItemAsync(KEY);
 }
+/** True when there is anything to show: the phone's health store or imported wearable records. */
+export async function hasHealthData() {
+  return await isHealthEnabled() || await hasWearableRecords();
+}
+const EMPTY_RESULT = { metrics: [], exercises: [], sleepSessions: [] };
+/** What the phone's health store and imported wearables know about a period, combined without double counting. */
 export async function fetchHealthSnapshot(options: HealthSnapshotOptions = {}) {
-  if (!await isHealthEnabled()) throw new Error('Connect device health from the dashboard first.');
+  const enabled = await isHealthEnabled();
+  if (!enabled && !await hasWearableRecords()) throw new Error('Connect device health or a wearable first.');
   const owner = (await clerkSession())?.id;
   const { start, end } = healthWindow(Platform.OS === 'android' ? Math.min(options.days ?? 7, 30) : options.days ?? 7);
   const ids = options.metricIds ?? [...DEFAULT_RING_IDS, ...DEFAULT_CARD_IDS];
-  const result = await readDeviceHealth(ids, start, end);
-  if ((await clerkSession())?.id !== owner || !await isHealthEnabled()) throw new Error('Your health connection changed. Please try again.');
-  return deviceSnapshot(result, ids, start, end);
+  const [result, records] = await Promise.all([
+    enabled ? readDeviceHealth(ids.filter(deviceProvidesMetric), start, end) : EMPTY_RESULT,
+    listWearableRecords({ start, end }),
+  ]);
+  if (enabled && ((await clerkSession())?.id !== owner || !await isHealthEnabled())) throw new Error('Your health connection changed. Please try again.');
+  return mergeWearables(deviceSnapshot(result, ids, start, end), records, { ids, start, end, forAi: options.forAi });
 }
 export async function fetchHealthMetrics(ids: string[], days: number) {
   const snapshot = await fetchHealthSnapshot({ metricIds: ids, days });
@@ -43,7 +56,10 @@ export async function fetchBackgroundHealthMetrics(ids: string[]) {
   const owner = await SecureStore.getItemAsync(KEY);
   if (!owner || !await canReadDeviceHealthInBackground()) return null;
   const { start, end } = healthWindow(1);
-  const result = await readDeviceHealth(ids, start, end);
+  const [result, records] = await Promise.all([
+    readDeviceHealth(ids.filter(deviceProvidesMetric), start, end),
+    listWearableRecords({ start, end }).catch(() => []),
+  ]);
   if (await SecureStore.getItemAsync(KEY) !== owner) return null;
-  return deviceSnapshot(result, ids, start, end).metrics;
+  return mergeWearables(deviceSnapshot(result, ids, start, end), records, { ids, start, end }).metrics;
 }

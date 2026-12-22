@@ -9,6 +9,8 @@ export type HealthMetric = {
   status: 'loaded' | 'empty' | 'error';
   error?: string;
   dailyValues?: MetricDay[];
+  /** Names of the apps or devices the values came from. */
+  sources?: string[];
 };
 
 export type ExerciseSummary = {
@@ -21,6 +23,13 @@ export type ExerciseSummary = {
   caloriesKcal: number | null;
   distanceKm: number | null;
   steps: number | null;
+  avgHeartRate?: number | null;
+  maxHeartRate?: number | null;
+  elevationGainM?: number | null;
+  /** Stable id of the app or provider that recorded it, for telling sources apart. */
+  source?: string;
+  /** Every app or device that reported this workout, best record first. */
+  sources?: string[];
 };
 
 export type SleepSummary = {
@@ -31,6 +40,9 @@ export type SleepSummary = {
   endTime?: string;
   minutesAsleep: number | null;
   minutesInSleepPeriod: number | null;
+  deepMinutes?: number | null;
+  remMinutes?: number | null;
+  sources?: string[];
 };
 
 export type HealthSnapshot = {
@@ -50,6 +62,8 @@ export type HealthSnapshotOptions = {
   days?: number;
   /** Metric ids to load; defaults to the default rings + cards */
   metricIds?: string[];
+  /** Leaves out records whose provider forbids sharing them with an AI service. */
+  forAi?: boolean;
 };
 
 

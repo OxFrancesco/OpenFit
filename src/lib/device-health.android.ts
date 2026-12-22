@@ -4,6 +4,7 @@ import {
   type AggregateResultRecordType, type BackgroundAccessPermission, type Permission, type RecordType, type RecordResult,
 } from 'react-native-health-connect';
 import { getMetricDef } from './metric-catalog';
+import { healthAppName, healthAppNames } from './health-connect-apps';
 import { exerciseTypeName } from './health-connect-exercise-names';
 import { localDate, intervalMinutes, mergeSleepSessions, type DeviceHealthResult, type DeviceMetric } from './device-health-core';
 
@@ -24,6 +25,11 @@ const aggregates: Record<string, AggregateMapping> = {
   'hydration-log': { type: 'Hydration', path: ['VOLUME_TOTAL', 'inMilliliters'] },
 };
 const samples: Record<string, { type: RecordType; path: string[] }> = {
+  'lean-body-mass': { type: 'LeanBodyMass', path: ['mass', 'inKilograms'] },
+  'blood-pressure-systolic': { type: 'BloodPressure', path: ['systolic', 'inMillimetersOfMercury'] },
+  'blood-pressure-diastolic': { type: 'BloodPressure', path: ['diastolic', 'inMillimetersOfMercury'] },
+  // Change from the wearer's own baseline. Each night is one record holding many changes.
+  'skin-temperature': { type: 'SkinTemperature', path: ['delta', 'inCelsius'] },
   'body-fat': { type: 'BodyFat', path: ['percentage'] },
   'core-body-temperature': { type: 'BodyTemperature', path: ['temperature', 'inCelsius'] },
   'blood-glucose': { type: 'BloodGlucose', path: ['level', 'inMilligramsPerDeciliter'] },
@@ -72,6 +78,25 @@ async function allRecords<T extends RecordType>(type: T, start: Date, end: Date)
   } while (pageToken);
   return records;
 }
+type Reading = { date: string; value: number; origin: string };
+function sampleReadings(record: RecordResult<RecordType>, path: string[]): Reading[] {
+  const origin = record.metadata?.dataOrigin ?? '';
+  const samples: unknown[] = 'deltas' in record && Array.isArray(record.deltas) ? record.deltas : [record];
+  return samples.flatMap((sample) => {
+    const time = sample && typeof sample === 'object' ? 'time' in sample ? sample.time : 'startTime' in sample ? sample.startTime : null : null;
+    const value = numberAt(sample, path);
+    return typeof time === 'string' && value !== null ? [{ date: localDate(new Date(time)), value, origin }] : [];
+  });
+}
+/**
+ * Health Connect removes duplicates only from totals. For averages, mixing a watch
+ * with a ring would describe neither, so the app that covers the most days is used alone.
+ */
+function mainOrigin(readings: Reading[]) {
+  const days = new Map<string, Set<string>>();
+  for (const { date, origin } of readings) days.set(origin, (days.get(origin) ?? new Set()).add(date));
+  return [...days].sort((a, b) => b[1].size - a[1].size)[0]?.[0] ?? '';
+}
 export async function readDeviceHealth(ids: string[], start: Date, end: Date): Promise<DeviceHealthResult> {
   await ready();
   const allowed = new Set((await getGrantedPermissions()).filter(p => p.accessType === 'read').map(p => p.recordType));
@@ -81,50 +106,66 @@ export async function readDeviceHealth(ids: string[], start: Date, end: Date): P
     if (!allowed.has(mapping.type)) return { id, value: null, error: 'Allow this data type in Health Connect to display it.' };
     try {
       let dailyValues: { date: string; value: number }[];
+      let sources: string[];
       if (aggregates[id]) {
         const a = aggregates[id];
-        const groups = await aggregateGroupByPeriod({ recordType: a.type,
+        const read = (dataOriginFilter?: string[]) => aggregateGroupByPeriod({ recordType: a.type,
           timeRangeFilter: { operator: 'between', startTime: start.toISOString(), endTime: end.toISOString() },
-          timeRangeSlicer: { period: 'DAYS', length: 1 } });
+          timeRangeSlicer: { period: 'DAYS', length: 1 }, ...(dataOriginFilter ? { dataOriginFilter } : null) });
+        let groups = await read();
+        const seen = groups.flatMap(g => (g.result.dataOrigins ?? []).map(origin => ({ date: g.startTime, value: 0, origin })));
+        if (getMetricDef(id)?.aggregate === 'avg' && new Set(seen.map(item => item.origin)).size > 1) groups = await read([mainOrigin(seen)]);
         dailyValues = groups.flatMap(g => {
           // The bridge converts absent aggregate quantities to zero. An empty origin list means no data.
           const value = g.result.dataOrigins?.length ? numberAt(g.result, a.path) : null;
           return value === null ? [] : [{ date: localDate(new Date(g.startTime)), value: value * (a.scale ?? 1) }];
         });
+        sources = healthAppNames(groups.flatMap(g => g.result.dataOrigins ?? []));
       } else {
-        const records = await allRecords(mapping.type, start, end);
+        const readings = (await allRecords(mapping.type, start, end)).flatMap(record => sampleReadings(record, mapping.path));
+        const origin = mainOrigin(readings);
         const byDay = new Map<string, number[]>();
-        for (const record of records) {
-          if (!('time' in record) || typeof record.time !== 'string') continue;
-          const value = numberAt(record, mapping.path);
-          if (value === null) continue;
-          const date = localDate(new Date(record.time));
-          byDay.set(date, [...(byDay.get(date) ?? []), value]);
+        for (const reading of readings) {
+          if (reading.origin === origin) byDay.set(reading.date, [...(byDay.get(reading.date) ?? []), reading.value]);
         }
         dailyValues = [...byDay].map(([date, values]) => ({ date, value: values.reduce((a,b) => a+b,0)/values.length })).sort((a,b) => a.date.localeCompare(b.date));
+        sources = readings.length ? healthAppNames([origin]) : [];
       }
       const value = dailyValues.length ? dailyValues.reduce((sum, d) => sum + d.value, 0) / (getMetricDef(id)?.aggregate === 'avg' ? dailyValues.length : 1) : null;
-      return { id, value, dailyValues };
+      return { id, value, dailyValues, ...(sources.length ? { sources } : null) };
     } catch (cause) { return { id, value: null, error: cause instanceof Error ? cause.message : 'Health Connect could not read this metric.' }; }
   }));
   const workouts = allowed.has('ExerciseSession') ? await allRecords('ExerciseSession', start, end) : [];
   const sleepStart = new Date(Math.max(start.getTime() - 36 * 60 * 60 * 1000, end.getTime() - 30 * 24 * 60 * 60 * 1000));
   const sleeps = allowed.has('SleepSession') ? await allRecords('SleepSession', sleepStart, end) : [];
-  // Health Connect stores calories and distance as separate records, so total them over each session.
-  const sessionTotal = async (type: 'ActiveCaloriesBurned' | 'Distance', path: string[], w: { startTime: string; endTime: string }) => {
-    if (!allowed.has(type)) return null;
+  // Health Connect stores calories, distance and heart rate as separate records, so total them over each session.
+  const sessionTotals = async (type: AggregateResultRecordType, paths: string[][], w: { startTime: string; endTime: string }) => {
+    const none = paths.map(() => null);
+    if (!allowed.has(type)) return none;
     try {
       const result = await aggregateRecord({ recordType: type, timeRangeFilter: { operator: 'between', startTime: w.startTime, endTime: w.endTime } });
-      return result.dataOrigins?.length ? numberAt(result, path) : null;
-    } catch { return null; }
+      return result.dataOrigins?.length ? paths.map(path => numberAt(result, path)) : none;
+    } catch { return none; }
   };
-  const exercises = await Promise.all(workouts.sort((a, b) => b.startTime.localeCompare(a.startTime)).map(async w => ({
-    id: w.metadata?.id ?? w.startTime, name: w.title || exerciseTypeName(w.exerciseType),
-    type: String(w.exerciseType), startTime: w.startTime, endTime: w.endTime,
-    activeMinutes: intervalMinutes(w.startTime, w.endTime),
-    caloriesKcal: await sessionTotal('ActiveCaloriesBurned', ['ACTIVE_CALORIES_TOTAL', 'inKilocalories'], w),
-    distanceKm: await sessionTotal('Distance', ['DISTANCE', 'inKilometers'], w), steps: null,
-  })));
+  const exercises = await Promise.all(workouts.sort((a, b) => b.startTime.localeCompare(a.startTime)).map(async w => {
+    const [[active], [distanceKm], [avgHeartRate, maxHeartRate], [elevationGainM]] = await Promise.all([
+      sessionTotals('ActiveCaloriesBurned', [['ACTIVE_CALORIES_TOTAL', 'inKilocalories']], w),
+      sessionTotals('Distance', [['DISTANCE', 'inKilometers']], w),
+      sessionTotals('HeartRate', [['BPM_AVG'], ['BPM_MAX']], w),
+      sessionTotals('ElevationGained', [['ELEVATION_GAINED_TOTAL', 'inMeters']], w),
+    ]);
+    // Some apps, Google Health among them, write only total calories.
+    const caloriesKcal = active ?? (await sessionTotals('TotalCaloriesBurned', [['ENERGY_TOTAL', 'inKilocalories']], w))[0];
+    const app = healthAppName(w.metadata?.dataOrigin);
+    return {
+      id: w.metadata?.id ?? w.startTime, name: w.title || exerciseTypeName(w.exerciseType),
+      type: String(w.exerciseType), startTime: w.startTime, endTime: w.endTime,
+      activeMinutes: intervalMinutes(w.startTime, w.endTime),
+      caloriesKcal, distanceKm, steps: null, avgHeartRate, maxHeartRate, elevationGainM,
+      ...(app ? { source: w.metadata?.dataOrigin, sources: [app] } : null),
+    };
+  }));
+  const nights = sleeps.map(night => ({ ...night, source: night.metadata?.dataOrigin, sourceName: healthAppName(night.metadata?.dataOrigin) ?? undefined }));
 
-  return { metrics, exercises, sleepSessions: mergeSleepSessions(sleeps, start, end) };
+  return { metrics, exercises, sleepSessions: mergeSleepSessions(nights, start, end) };
 }

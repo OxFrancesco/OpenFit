@@ -45,6 +45,8 @@ function runScenario(scenario) {
       canReadDeviceHealthInBackground: async () => permission,
       readDeviceHealth: fetch,
     }));
+    let wearableRecords = [];
+    mock.module('./src/lib/wearable-store', () => ({ listWearableRecords: async () => wearableRecords, hasWearableRecords: async () => wearableRecords.length > 0 }));
     mock.module('./src/lib/dashboard-prefs', () => ({
       loadDashboardPrefs: async () => (await import('./src/lib/dashboard-prefs-core')).defaultPrefs(),
     }));

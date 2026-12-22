@@ -24,7 +24,7 @@ sqlite.files.set('openfit-fitness.db', old);
 mock.module('expo-sqlite', () => sqlite);
 mock.module('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }));
 let store;
-beforeAll(async () => { store = await import('./fitness-store.ts'); });
+beforeAll(async () => { store = await import('./fitness-store.ts?migration'); });
 
 test('upgrading keeps every log, check-in and retired exercise name', async () => {
   expect(await store.listWorkoutLogs(null)).toMatchObject([{ id: 'log-1', weightKg: 60, notes: 'felt good', schedule: { entryKey: 'A#lift#0' } }]);

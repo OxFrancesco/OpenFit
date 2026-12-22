@@ -49,6 +49,9 @@
         "android.permission.health.READ_HYDRATION",
         "android.permission.health.READ_SLEEP",
         "android.permission.health.READ_BODY_FAT",
+        "android.permission.health.READ_LEAN_BODY_MASS",
+        "android.permission.health.READ_BLOOD_PRESSURE",
+        "android.permission.health.READ_SKIN_TEMPERATURE",
         "android.permission.health.READ_BODY_TEMPERATURE",
         "android.permission.health.READ_BLOOD_GLUCOSE",
         "android.permission.health.READ_OXYGEN_SATURATION",
@@ -551,7 +554,7 @@
         "react-native-ble-plx",
         {
           "neverForLocation": true,
-          "bluetoothAlwaysPermission": "OpenFit uses Bluetooth to connect to your Fitbit Aria Air and read measurements you choose to sync."
+          "bluetoothAlwaysPermission": "OpenFit uses Bluetooth to show live heart rate from a chest strap, armband or watch during a workout."
         }
       ],
       "expo-audio",

@@ -24,6 +24,9 @@ public final class DeviceHealthModule: Module {
     "daily-vo2-max": Metric(.vo2Max, HKUnit(from: "ml/kg*min")),
     "weight": Metric(.bodyMass, .gramUnit(with: .kilo)),
     "body-fat": Metric(.bodyFatPercentage, .percent(), false, 100),
+    "lean-body-mass": Metric(.leanBodyMass, .gramUnit(with: .kilo)),
+    "blood-pressure-systolic": Metric(.bloodPressureSystolic, .millimeterOfMercury()),
+    "blood-pressure-diastolic": Metric(.bloodPressureDiastolic, .millimeterOfMercury()),
     "core-body-temperature": Metric(.bodyTemperature, .degreeCelsius()),
     "blood-glucose": Metric(.bloodGlucose, HKUnit(from: "mg/dL")),
     "daily-oxygen-saturation": Metric(.oxygenSaturation, .percent(), false, 100),
@@ -78,13 +81,7 @@ public final class DeviceHealthModule: Module {
         do {
           let workouts = try await self.samples(HKObjectType.workoutType(), start, end).compactMap { $0 as? HKWorkout }
           let sleep = try await self.samples(HKObjectType.categoryType(forIdentifier: .sleepAnalysis)!, start.addingTimeInterval(-36 * 60 * 60), end).compactMap { $0 as? HKCategorySample }
-          let exercises: [[String: Any]] = workouts.map { w in [
-            "id": w.uuid.uuidString, "name": w.metadata?[HKMetadataKeyWorkoutBrandName] as? String ?? "Workout",
-            "type": String(w.workoutActivityType.rawValue), "startTime": formatter.string(from: w.startDate),
-            "endTime": formatter.string(from: w.endDate), "activeMinutes": w.duration / 60,
-            "caloriesKcal": w.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()) as Any? ?? NSNull(),
-            "distanceKm": w.totalDistance?.doubleValue(for: .meterUnit(with: .kilo)) as Any? ?? NSNull(), "steps": NSNull()
-          ] }
+          let exercises: [[String: Any]] = workouts.map { self.summary($0, formatter) }
           // Merge overlapping asleep segments from multiple sources before grouping sessions.
           let asleepValues: Set<Int> = [1, 3, 4, 5]
           let segments = sleep.filter { asleepValues.contains($0.value) }.map { ($0.startDate, min(end, $0.endDate)) }.filter { $0.1 > $0.0 }.sorted { $0.0 < $1.0 }
@@ -109,6 +106,31 @@ public final class DeviceHealthModule: Module {
         } catch { promise.reject("HEALTH_READ", error.localizedDescription) }
       }
     }
+  }
+
+  private func summary(_ workout: HKWorkout, _ formatter: ISO8601DateFormatter) -> [String: Any] {
+    let bpm = HKUnit.count().unitDivided(by: .minute())
+    let heartRate = workout.statistics(for: HKQuantityType(.heartRate))
+    let energy = workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
+    let distance = workout.totalDistance?.doubleValue(for: .meterUnit(with: .kilo))
+    let elevation = (workout.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter())
+    let source = workout.sourceRevision.source
+    var result: [String: Any] = [:]
+    result["id"] = workout.uuid.uuidString
+    result["name"] = workout.metadata?[HKMetadataKeyWorkoutBrandName] as? String ?? "Workout"
+    result["type"] = String(workout.workoutActivityType.rawValue)
+    result["startTime"] = formatter.string(from: workout.startDate)
+    result["endTime"] = formatter.string(from: workout.endDate)
+    result["activeMinutes"] = workout.duration / 60
+    result["caloriesKcal"] = energy as Any? ?? NSNull()
+    result["distanceKm"] = distance as Any? ?? NSNull()
+    result["steps"] = NSNull()
+    result["avgHeartRate"] = heartRate?.averageQuantity()?.doubleValue(for: bpm) as Any? ?? NSNull()
+    result["maxHeartRate"] = heartRate?.maximumQuantity()?.doubleValue(for: bpm) as Any? ?? NSNull()
+    result["elevationGainM"] = elevation as Any? ?? NSNull()
+    result["source"] = source.bundleIdentifier
+    result["sources"] = [source.name]
+    return result
   }
 
   private func samples(_ type: HKSampleType, _ start: Date, _ end: Date) async throws -> [HKSample] {

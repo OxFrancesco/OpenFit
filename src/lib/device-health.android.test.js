@@ -1,17 +1,18 @@
 import { expect, mock, test } from 'bun:test';
-const state = { origins: ['example.health'], value: 0, allowed: true, sleep: false, background: false, exercise: false, granted: [] };
+const state = { origins: ['example.health'], value: 0, allowed: true, sleep: false, background: false, exercise: false, granted: [], extra: [], records: {}, totals: {} };
 mock.module('react-native-health-connect', () => ({
   SdkAvailabilityStatus: { SDK_AVAILABLE: 3 },
   ExerciseType: { OTHER_WORKOUT: 0, BIKING: 8, HIGH_INTENSITY_INTERVAL_TRAINING: 36, RUNNING_TREADMILL: 57, STRENGTH_TRAINING: 70 },
   getSdkStatus: async () => 3, initialize: async () => true,
   getGrantedPermissions: async () => state.allowed ? [{ accessType: 'read', recordType: 'Steps' },
+    ...state.extra.map(recordType => ({ accessType: 'read', recordType })),
     ...(state.sleep ? [{accessType:'read',recordType:'SleepSession'}] : []),
     ...(state.exercise ? [{accessType:'read',recordType:'ExerciseSession'}, {accessType:'read',recordType:'ActiveCaloriesBurned'}, {accessType:'read',recordType:'Distance'}] : []),
     ...(state.background ? [{accessType:'read',recordType:'BackgroundAccessPermission'}] : [])] : [],
-  aggregateGroupByPeriod: async () => [{ startTime: '2026-09-10T00:00:00', result: { dataOrigins: state.origins, COUNT_TOTAL: state.value } }],
-  aggregateRecord: async ({ recordType }) => recordType === 'Distance' ? { DISTANCE: { inKilometers: 5.2 }, dataOrigins: ['example.health'] } : { ACTIVE_CALORIES_TOTAL: { inKilocalories: 310 }, dataOrigins: ['example.health'] },
-  readRecords: async (type, options) => ({ records:
-    type === 'SleepSession' && Date.parse(options.timeRangeFilter.startTime) <= Date.parse('2026-09-09T23:00:00Z') ? [{startTime:'2026-09-09T23:00:00Z',endTime:'2026-09-10T08:00:00Z'}]
+  aggregateGroupByPeriod: async (request) => state.periods ? state.periods(request) : [{ startTime: '2026-09-10T00:00:00', result: { dataOrigins: state.origins, COUNT_TOTAL: state.value } }],
+  aggregateRecord: async ({ recordType }) => state.totals[recordType] ? state.totals[recordType] : recordType === 'Distance' ? { DISTANCE: { inKilometers: 5.2 }, dataOrigins: ['example.health'] } : { ACTIVE_CALORIES_TOTAL: { inKilocalories: 310 }, dataOrigins: ['example.health'] },
+  readRecords: async (type, options) => ({ records: state.records[type] ? state.records[type]
+    : type === 'SleepSession' && Date.parse(options.timeRangeFilter.startTime) <= Date.parse('2026-09-09T23:00:00Z') ? [{startTime:'2026-09-09T23:00:00Z',endTime:'2026-09-10T08:00:00Z'}]
     : type === 'ExerciseSession' ? [{ startTime: '2026-09-10T07:00:00Z', endTime: '2026-09-10T07:45:00Z', exerciseType: 57, metadata: { id: 'w1' } }, { startTime: '2026-09-10T18:00:00Z', endTime: '2026-09-10T18:30:00Z', exerciseType: 36, title: 'Evening HIIT' }]
     : [] }),
   requestPermission: async (requested) => { state.granted = requested; return requested.filter(p => p.recordType === 'BackgroundAccessPermission'); }, openHealthConnectSettings() {},
@@ -54,4 +55,41 @@ test('today fetches overnight sleep records that started before midnight', async
   expect(result.sleepSessions).toHaveLength(1);
   expect(result.sleepSessions[0].minutesInSleepPeriod).toBe(540);
   state.sleep = false;
+});
+
+const sample = (dataOrigin, time, heartRateVariabilityMillis) => ({ time, heartRateVariabilityMillis, metadata: { dataOrigin } });
+const range = [new Date('2026-09-08T00:00:00Z'), new Date('2026-09-10T23:00:00Z')];
+
+test('readings use the app that covers most days instead of averaging two devices', async () => {
+  state.extra = ['HeartRateVariabilityRmssd'];
+  state.records = { HeartRateVariabilityRmssd: [sample('com.ouraring.oura', '2026-09-08T12:00:00Z', 50), sample('com.ouraring.oura', '2026-09-09T12:00:00Z', 52), sample('fi.polar.polarflow', '2026-09-09T12:00:00Z', 80)] };
+  expect((await readDeviceHealth(['daily-heart-rate-variability'], ...range)).metrics[0]).toMatchObject({ value: 51, sources: ['Oura'] });
+  state.extra = []; state.records = {};
+});
+
+test('a daily average is read again for one app when two apps recorded it', async () => {
+  state.extra = ['RestingHeartRate'];
+  state.periods = ({ dataOriginFilter }) => ['2026-09-08T00:00:00', '2026-09-09T00:00:00'].map((startTime, i) => ({ startTime,
+    result: dataOriginFilter ? { BPM_AVG: 50, dataOrigins: dataOriginFilter } : { BPM_AVG: 65, dataOrigins: i ? ['com.ouraring.oura'] : ['fi.polar.polarflow', 'com.ouraring.oura'] } }));
+  expect((await readDeviceHealth(['daily-resting-heart-rate'], ...range)).metrics[0]).toMatchObject({ value: 50, sources: ['Oura'] });
+  state.extra = []; state.periods = undefined;
+});
+
+test('blood pressure and overnight skin temperature changes are read', async () => {
+  state.extra = ['BloodPressure', 'SkinTemperature'];
+  const metadata = { dataOrigin: 'com.withings.wiscale2' };
+  state.records = { BloodPressure: [{ time: '2026-09-09T12:00:00Z', systolic: { inMillimetersOfMercury: 120 }, diastolic: { inMillimetersOfMercury: 78 }, metadata }],
+    SkinTemperature: [{ startTime: '2026-09-09T00:00:00Z', endTime: '2026-09-09T08:00:00Z', metadata, deltas: [{ time: '2026-09-09T12:00:00Z', delta: { inCelsius: -0.2 } }, { time: '2026-09-09T13:00:00Z', delta: { inCelsius: 0.4 } }] }] };
+  const { metrics } = await readDeviceHealth(['blood-pressure-systolic', 'blood-pressure-diastolic', 'skin-temperature'], ...range);
+  expect(metrics.map(m => m.value)).toEqual([120, 78, expect.closeTo(0.1)]);
+  expect(metrics[0].sources).toEqual(['Withings']);
+  state.extra = []; state.records = {};
+});
+
+test('a workout names its app, has heart rate and falls back to total calories', async () => {
+  state.extra = ['ExerciseSession', 'TotalCaloriesBurned', 'HeartRate'];
+  state.records = { ExerciseSession: [{ startTime: '2026-09-10T07:00:00Z', endTime: '2026-09-10T07:45:00Z', exerciseType: 57, metadata: { id: 'w1', dataOrigin: 'com.fitbit.FitbitMobile' } }] };
+  state.totals = { TotalCaloriesBurned: { ENERGY_TOTAL: { inKilocalories: 420 }, dataOrigins: ['x'] }, HeartRate: { BPM_AVG: 140, BPM_MAX: 171, dataOrigins: ['x'] } };
+  const { exercises } = await readDeviceHealth([], ...range);
+  expect(exercises[0]).toMatchObject({ caloriesKcal: 420, avgHeartRate: 140, maxHeartRate: 171, distanceKm: null, sources: ['Google Health (Fitbit)'] });
 });

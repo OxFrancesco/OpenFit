@@ -70,6 +70,9 @@ export function parseDurationSeconds(duration: unknown) {
   return match ? Number(match[1]) : null;
 }
 
+/** Metrics that never came from the retired Google Health API and so have no field in its responses. */
+const DEVICE_ONLY = { kind: 'daily', field: '', extract: () => null } as const;
+
 // ─── Catalog ───────────────────────────────────────────────────────────────────
 
 export const METRIC_CATALOG: MetricDef[] = [
@@ -338,6 +341,37 @@ export const METRIC_CATALOG: MetricDef[] = [
     fractionDigits: 1,
   },
 
+  {
+    id: 'recovery-score',
+    label: 'Recovery score',
+    unit: '%',
+    icon: 'battery.100',
+    glyph: '🔋',
+    category: 'Heart',
+    ...DEVICE_ONLY,
+    aggregate: 'avg',
+  },
+  {
+    id: 'blood-pressure-systolic',
+    label: 'Systolic pressure',
+    unit: 'mmHg',
+    icon: 'heart.text.square',
+    glyph: '🩺',
+    category: 'Heart',
+    ...DEVICE_ONLY,
+    aggregate: 'avg',
+  },
+  {
+    id: 'blood-pressure-diastolic',
+    label: 'Diastolic pressure',
+    unit: 'mmHg',
+    icon: 'heart.text.square',
+    glyph: '🩺',
+    category: 'Heart',
+    ...DEVICE_ONLY,
+    aggregate: 'avg',
+  },
+
   // ── Body ──
   {
     id: 'weight',
@@ -365,6 +399,29 @@ export const METRIC_CATALOG: MetricDef[] = [
     kind: 'rollup',
     field: 'bodyFat',
     extract: (value) => toNumber(value.bodyFatPercentageAvg),
+    aggregate: 'avg',
+    fractionDigits: 1,
+  },
+  {
+    id: 'lean-body-mass',
+    label: 'Lean mass',
+    unit: 'kg',
+    icon: 'figure.arms.open',
+    glyph: '💪',
+    category: 'Body',
+    ...DEVICE_ONLY,
+    aggregate: 'avg',
+    fractionDigits: 1,
+  },
+  {
+    id: 'skin-temperature',
+    label: 'Skin temperature change',
+    shortLabel: 'Skin temp',
+    unit: '°C',
+    icon: 'thermometer.variable',
+    glyph: '🌡️',
+    category: 'Body',
+    ...DEVICE_ONLY,
     aggregate: 'avg',
     fractionDigits: 1,
   },

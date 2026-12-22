@@ -1,0 +1,78 @@
+import { fetchFitnessConnections, syncFitnessProvider } from '@/lib/fitness-connections-client';
+import type { FitnessConnectionSummary } from '@/lib/fitness-connections-contract';
+import { clearSnapshotCache } from '@/lib/health-cache';
+import { clearCloudWearables, deleteWearableSource, loadSyncTimes, saveSyncTime, saveWearableRecords } from '@/lib/wearable-store';
+import { CLOUD_PROVIDERS, type CloudProviderId } from '../../shared/wearable-providers';
+
+const DAY_MS = 86_400_000;
+const FIRST_SYNC_DAYS = 30;
+/** Scores and naps are often corrected later, so each sync reads the last days again. */
+const OVERLAP_DAYS = 3;
+const AUTO_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+
+export type SyncOutcome = { provider: CloudProviderId; count: number; warnings: string[] };
+
+export function syncWindow(provider: CloudProviderId, lastSync: string | undefined, now = new Date()) {
+  const last = Date.parse(lastSync ?? '');
+  // Providers that forbid keeping copies are read in full every time, because older records have been dropped.
+  const full = CLOUD_PROVIDERS[provider].keepDays !== undefined || !Number.isFinite(last);
+  const earliest = now.getTime() - FIRST_SYNC_DAYS * DAY_MS;
+  return { start: new Date(full ? earliest : Math.max(earliest, last - OVERLAP_DAYS * DAY_MS)), end: now };
+}
+
+export const syncIsDue = (lastSync: string | undefined, now = Date.now()) => !(now - Date.parse(lastSync ?? '') < AUTO_SYNC_INTERVAL_MS);
+
+const running = new Map<CloudProviderId, Promise<SyncOutcome>>();
+/** Bumped by disconnect and sign-out, so a sync already under way cannot bring the data back. */
+let epoch = 0;
+
+export function syncProvider(provider: CloudProviderId): Promise<SyncOutcome> {
+  const existing = running.get(provider);
+  if (existing) return existing;
+  const task = (async () => {
+    const started = epoch;
+    const window = syncWindow(provider, (await loadSyncTimes())[provider]);
+    const { records, warnings } = await syncFitnessProvider(provider, window.start, window.end);
+    if (started !== epoch) throw new Error('Your connections changed. Please try again.');
+    // With a warning something is missing, and missing must not be mistaken for deleted.
+    await saveWearableRecords(provider, records, warnings.length ? undefined : window);
+    await saveSyncTime(provider, window.end.toISOString());
+    clearSnapshotCache();
+    return { provider, count: records.length, warnings };
+  })().finally(() => running.delete(provider));
+  running.set(provider, task);
+  return task;
+}
+
+/** Drops records a provider does not let apps keep once they are older than its limit. */
+export async function dropExpiredRecords(now = Date.now()) {
+  const times = await loadSyncTimes();
+  for (const [source, syncedAt] of Object.entries(times)) {
+    const keepDays = CLOUD_PROVIDERS[source as CloudProviderId]?.keepDays;
+    if (keepDays !== undefined && now - Date.parse(syncedAt) > keepDays * DAY_MS) await deleteWearableSource(source);
+  }
+}
+
+/** Reads every connected provider that has not been read for an hour. One failing provider does not stop the others. */
+export async function syncDueProviders(connections?: FitnessConnectionSummary[]): Promise<{ changed: boolean; errors: string[] }> {
+  await dropExpiredRecords();
+  const [list, times] = await Promise.all([connections ?? fetchFitnessConnections().then((response) => response.connections), loadSyncTimes()]);
+  const due = list.filter((item) => item.state === 'connected' && CLOUD_PROVIDERS[item.provider].imports && syncIsDue(times[item.provider]));
+  const results = await Promise.allSettled(due.map((item) => syncProvider(item.provider)));
+  return {
+    changed: results.some((result) => result.status === 'fulfilled'),
+    errors: results.flatMap((result) => (result.status === 'rejected' ? [result.reason instanceof Error ? result.reason.message : String(result.reason)] : [])),
+  };
+}
+
+export async function forgetProvider(provider: CloudProviderId) {
+  epoch += 1;
+  await deleteWearableSource(provider);
+  clearSnapshotCache();
+}
+
+export async function forgetCloudProviders() {
+  epoch += 1;
+  await clearCloudWearables();
+  clearSnapshotCache();
+}
