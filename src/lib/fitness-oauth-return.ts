@@ -2,6 +2,7 @@ import type {
   ConnectableFitnessProviderId,
   FitnessOAuthCompletionParams,
 } from '@/lib/fitness-connections-contract';
+import { isCloudProviderId } from '../../shared/wearable-providers';
 
 type SearchParamValue = string | string[] | undefined;
 const APP_SCHEMES = new Set(['fitty:', 'com.francescooddo.fitty:']);
@@ -19,7 +20,7 @@ function firstParam(value: SearchParamValue) {
 }
 
 function isProvider(value: string | undefined): value is ConnectableFitnessProviderId {
-  return value === 'strava' || value === 'garmin';
+  return isCloudProviderId(value);
 }
 
 function isStatus(value: string | undefined): value is FitnessOAuthCompletionParams['status'] {

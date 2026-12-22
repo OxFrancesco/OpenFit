@@ -13,6 +13,10 @@ import type {
   FitnessUnavailableReason,
 } from '@/lib/fitness-connections-contract';
 
+import { AccountError } from '../../shared/account-identity';
+import { CLOUD_PROVIDERS, isCloudProviderId, MAX_SYNC_DAYS } from '../../shared/wearable-providers';
+import { isWearableRecord, type WearableSyncResponse } from '../../shared/wearables';
+
 const FITNESS_OAUTH_STATE_VERSION = 1;
 const FITNESS_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const FITNESS_OAUTH_STATE_PREFIX = 'v1';
@@ -230,12 +234,76 @@ export async function handleFitnessOAuthFinalize(
   }
 }
 
+/** Reads one connected provider. The records go to the app and are not kept on the server. */
+export async function handleFitnessSync(request: Request, provider: ConnectableFitnessProviderId) {
+  try {
+    const subject = await requireAccountSubject(request);
+    const body = await readJsonObject(request);
+    const start = new Date(typeof body.start === 'string' ? body.start : Number.NaN);
+    const end = new Date(typeof body.end === 'string' ? body.end : Number.NaN);
+    const days = (end.getTime() - start.getTime()) / 86_400_000;
+    if (!(days > 0 && days <= MAX_SYNC_DAYS + 1)) {
+      throw new CoachApiError(400, `Choose a range of up to ${MAX_SYNC_DAYS} days.`);
+    }
+    const response = await healthAgentFetch(subject, `/fitness/sync/${provider}`, {
+      method: 'POST',
+      body: JSON.stringify({ start: start.toISOString(), end: end.toISOString() }),
+    });
+    const data = await readAgentJson(response);
+    if (!response.ok) return agentErrorResponse(response.status, data);
+    if (!isRecord(data) || !Array.isArray(data.records) || !Array.isArray(data.warnings)) {
+      throw new CoachApiError(502, 'The fitness provider returned an invalid response.');
+    }
+    return noStoreJson({
+      provider,
+      records: data.records.filter((record) => isWearableRecord(record) && record.source === provider),
+      warnings: data.warnings.filter((warning): warning is string => typeof warning === 'string').slice(0, 20),
+    } satisfies WearableSyncResponse);
+  } catch (error) {
+    return fitnessErrorResponse(error);
+  }
+}
+
+/** Connects a provider that gives users a key instead of a sign-in page. */
+export async function handleFitnessKeyConnect(request: Request, provider: ConnectableFitnessProviderId) {
+  try {
+    const subject = await requireAccountSubject(request);
+    const { key } = await readJsonObject(request);
+    if (typeof key !== 'string' || !key.trim() || key.length > 4096) {
+      throw new CoachApiError(400, 'Paste the key first.');
+    }
+    const response = await healthAgentFetch(subject, `/fitness/key/${provider}`, {
+      method: 'POST',
+      body: JSON.stringify({ key: key.trim() }),
+    });
+    const data = await readAgentJson(response);
+    if (!response.ok) return agentErrorResponse(response.status, data);
+    const summary = sanitizeConnectionSummary(readWrappedConnection(data), provider);
+    if (!summary) throw new CoachApiError(502, 'The fitness connection service returned an invalid response.');
+    return noStoreJson(summary);
+  } catch (error) {
+    return fitnessErrorResponse(error);
+  }
+}
+
+type ProviderHandler = (request: Request, provider: ConnectableFitnessProviderId) => Promise<Response>;
+
+/** Turns a handler into an API route under `/api/fitness/[provider]`, rejecting names that are not providers. */
+export function fitnessProviderRoute(handler: ProviderHandler) {
+  return async (request: Request, params: Record<string, string>) => {
+    const response = isCloudProviderId(params.provider)
+      ? await handler(request, params.provider)
+      : noStoreJson({ error: 'The fitness provider is not supported.' }, { status: 404 });
+    return withFitnessApiCors(request, response);
+  };
+}
+
 export function applyFitnessBffAvailability(
   response: FitnessConnectionsResponse
 ): FitnessConnectionsResponse {
   return {
     connections: response.connections.map((connection) => {
-      if (connection.state === 'connected' || isFitnessBffConfigured(connection.provider)) {
+      if (connection.state === 'connected' || connection.state === 'reauth-required' || isFitnessBffConfigured(connection.provider)) {
         return connection;
       }
       return {
@@ -338,7 +406,7 @@ export async function createFitnessOAuthState(
   assertAllowedFitnessReturnUri(input.returnUri, input.provider);
 
   if (!input.subject || input.subject.length > 512) {
-    throw new CoachApiError(400, 'The signed-in Google account is invalid.');
+    throw new CoachApiError(400, 'The signed-in account is invalid.');
   }
 
   const payload: FitnessOAuthStatePayload = {
@@ -494,18 +562,23 @@ export function sanitizeCompletionError(error: string | null | undefined) {
   return SAFE_COMPLETION_ERRORS.has(normalized) ? normalized : 'connection_failed';
 }
 
-function getFitnessProviderRedirectUri(provider: ConnectableFitnessProviderId) {
-  const environmentName = provider === 'strava' ? 'STRAVA_REDIRECT_URI' : 'GARMIN_REDIRECT_URI';
-  const redirectUri =
-    provider === 'strava' ? process.env.STRAVA_REDIRECT_URI : process.env.GARMIN_REDIRECT_URI;
+/**
+ * The exact callback registered with the provider: `<PROVIDER>_REDIRECT_URI`
+ * when set, otherwise the standard path on `FITNESS_PUBLIC_ORIGIN`.
+ */
+export function getFitnessProviderRedirectUri(provider: ConnectableFitnessProviderId) {
+  const overrideName = `${provider.replaceAll('-', '_').toUpperCase()}_REDIRECT_URI`;
+  const expectedPath = `/api/fitness/${provider}/callback`;
+  const override = REDIRECT_OVERRIDES[provider]?.();
+  const origin = process.env.FITNESS_PUBLIC_ORIGIN?.trim().replace(/\/+$/, '');
+  const redirectUri = override || (origin ? `${origin}${expectedPath}` : '');
 
   if (!redirectUri) {
-    throw new CoachApiError(503, `${providerLabel(provider)} is not configured on this server.`);
+    throw new CoachApiError(503, `${CLOUD_PROVIDERS[provider].name} is not configured on this server.`);
   }
 
   try {
     const url = new URL(redirectUri);
-    const expectedPath = `/api/fitness/${provider}/callback`;
     const validProtocol =
       url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname));
 
@@ -522,14 +595,27 @@ function getFitnessProviderRedirectUri(provider: ConnectableFitnessProviderId) {
   } catch {
     throw new CoachApiError(
       503,
-      `${environmentName} must be the exact public ${providerLabel(provider)} callback URL.`
+      `${override ? overrideName : 'FITNESS_PUBLIC_ORIGIN'} must give the exact public ${CLOUD_PROVIDERS[provider].name} callback URL.`
     );
   }
 
   return redirectUri;
 }
 
+// Written out one by one: Expo does not support looking up `process.env` with a computed name.
+const REDIRECT_OVERRIDES: Partial<Record<ConnectableFitnessProviderId, () => string | undefined>> = {
+  oura: () => process.env.OURA_REDIRECT_URI,
+  whoop: () => process.env.WHOOP_REDIRECT_URI,
+  withings: () => process.env.WITHINGS_REDIRECT_URI,
+  polar: () => process.env.POLAR_REDIRECT_URI,
+  wahoo: () => process.env.WAHOO_REDIRECT_URI,
+  strava: () => process.env.STRAVA_REDIRECT_URI,
+  garmin: () => process.env.GARMIN_REDIRECT_URI,
+};
+
 function isFitnessBffConfigured(provider: ConnectableFitnessProviderId) {
+  // A pasted key needs no callback, so nothing has to be set up here.
+  if (CLOUD_PROVIDERS[provider].access === 'personal-key') return true;
   if (!process.env.FITNESS_OAUTH_STATE_KEY || process.env.FITNESS_OAUTH_STATE_KEY.length < 32) {
     return false;
   }
@@ -584,7 +670,7 @@ function isFitnessOAuthStatePayload(value: unknown): value is FitnessOAuthStateP
     typeof value.subject === 'string' &&
     value.subject.length > 0 &&
     value.subject.length <= 512 &&
-    (value.provider === 'strava' || value.provider === 'garmin') &&
+    isCloudProviderId(value.provider) &&
     typeof value.returnUri === 'string' &&
     typeof value.linkChallenge === 'string' &&
     FITNESS_LINK_VALUE_PATTERN.test(value.linkChallenge) &&
@@ -623,7 +709,7 @@ function sanitizeConnectionSummary(
   const provider = value.provider;
   const state = value.state;
   if (
-    (provider !== 'strava' && provider !== 'garmin') ||
+    !isCloudProviderId(provider) ||
     (expectedProvider && provider !== expectedProvider) ||
     typeof state !== 'string' ||
     !CONNECTION_STATES.has(state as FitnessConnectionState) ||
@@ -676,10 +762,9 @@ function readSafeAuthorizationUrl(
 
   try {
     const url = new URL(value.authorizationUrl);
-    const expectedEndpoint =
-      provider === 'strava'
-        ? new URL('https://www.strava.com/oauth/authorize')
-        : getGarminAuthorizationUrl();
+    const fixed = CLOUD_PROVIDERS[provider].authorizationUrl;
+    if (!fixed && provider !== 'garmin') return null;
+    const expectedEndpoint = fixed ? new URL(fixed) : getGarminAuthorizationUrl();
     if (
       url.protocol !== 'https:' ||
       url.origin !== expectedEndpoint.origin ||
@@ -766,7 +851,7 @@ function noStoreJson(value: unknown, init?: ResponseInit) {
 }
 
 function fitnessErrorResponse(error: unknown) {
-  if (error instanceof CoachApiError) {
+  if (error instanceof CoachApiError || error instanceof AccountError) {
     return noStoreJson({ error: error.message }, { status: error.status });
   }
   return noStoreJson({ error: 'The fitness connection request could not be completed.' }, { status: 500 });
@@ -775,6 +860,11 @@ function fitnessErrorResponse(error: unknown) {
 function agentErrorResponse(status: number, data: unknown) {
   const safeStatus = status >= 400 && status <= 599 ? status : 502;
   const code = readAgentErrorCode(data);
+  // These come from our own worker and tell the user what to do next.
+  const actionable = safeStatus === 429 || (code !== null && ['reauth_required', 'not_connected', 'invalid_key'].includes(code));
+  if (actionable && isRecord(data) && typeof data.error === 'string' && data.error.length <= 200) {
+    return noStoreJson({ error: data.error, code }, { status: safeStatus });
+  }
   const message =
     code === 'approval_required'
       ? 'This fitness provider requires partner approval before it can be connected.'
@@ -811,6 +901,7 @@ function readAgentErrorCode(value: unknown) {
   const details = value.details;
   if (isRecord(details)) {
     if (Array.isArray(details.missingScopes)) return 'insufficient_scope';
+    if (typeof details.code === 'string' && details.code.length <= 128) return details.code;
     if (typeof details.unavailableReason === 'string') {
       return details.unavailableReason.replaceAll('-', '_');
     }
@@ -839,10 +930,6 @@ function boundedOptionalString(value: unknown, maxLength: number) {
   return trimmed && trimmed.length <= maxLength ? trimmed : undefined;
 }
 
-function providerLabel(provider: ConnectableFitnessProviderId) {
-  return provider === 'strava' ? 'Strava' : 'Garmin';
-}
-
 function isCancellationError(error: string | null | undefined) {
   return (
     error === 'access_denied' ||
@@ -855,7 +942,7 @@ function isCancellationError(error: string | null | undefined) {
 function assertProvider(
   provider: string
 ): asserts provider is ConnectableFitnessProviderId {
-  if (provider !== 'strava' && provider !== 'garmin') {
+  if (!isCloudProviderId(provider)) {
     throw new CoachApiError(400, 'The fitness provider is not supported.');
   }
 }

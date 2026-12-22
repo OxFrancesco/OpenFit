@@ -12,7 +12,7 @@ export function getHealthAgentConfig() {
   if (!baseUrl || !token) {
     throw new CoachApiError(
       503,
-      'The health coach is temporarily unavailable. Please try again later.'
+      'Accounts are temporarily unavailable. Please try again later.'
     );
   }
 
@@ -49,7 +49,7 @@ export function coachErrorResponse(error: unknown) {
     return Response.json({ error: error.message }, { status: error.status });
   }
 
-  return Response.json({ error: 'The coach could not complete that request.' }, { status: 500 });
+  return Response.json({ error: 'That request could not be completed. Please try again.' }, { status: 500 });
 }
 
 export async function forwardAgentJson(response: Response) {

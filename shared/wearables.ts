@@ -202,3 +202,29 @@ export type WearableSyncResponse = {
   /** Data types the provider refused or failed to return; the rest is still usable. */
   warnings: string[];
 };
+
+/** Sources that exist only on this device and survive sign-out. */
+export const LOCAL_SOURCES = ['file', 'bluetooth'] as const;
+export const isLocalSource = (source: string) => (LOCAL_SOURCES as readonly string[]).includes(source);
+
+export type RecordWindow = { start: Date; end: Date };
+
+export function calendarDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/** Text that sorts records by time: a UTC instant, or the local date for day rows. */
+export function recordSortKey(record: WearableRecord) {
+  return record.kind === 'day' ? record.date : new Date(record.startTime).toISOString();
+}
+
+/** Bounds for `recordSortKey`. `earliestStart` reaches back far enough to catch a night or a long ride already under way. */
+export function recordRange({ start, end }: RecordWindow) {
+  return {
+    start: start.toISOString(),
+    earliestStart: new Date(start.getTime() - 36 * 3_600_000).toISOString(),
+    end: end.toISOString(),
+    firstDay: calendarDate(start),
+    lastDay: calendarDate(end),
+  };
+}

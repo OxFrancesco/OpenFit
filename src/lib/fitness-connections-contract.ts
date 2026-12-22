@@ -1,4 +1,6 @@
-export type ConnectableFitnessProviderId = 'strava' | 'garmin';
+import type { CloudProviderId } from '../../shared/wearable-providers';
+
+export type ConnectableFitnessProviderId = CloudProviderId;
 
 export type FitnessConnectionState =
   | 'connected'
