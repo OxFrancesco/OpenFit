@@ -1,65 +1,60 @@
-import { EXERCISE_CATALOG, getCatalogExercise } from '@/lib/exercise-catalog';
+import { allExercises, getCatalogExercise, registerCustomExercises } from '@/lib/exercise-catalog';
 import {
+  buildCustomExercise,
+  isCustomExercise,
   isScheduleCheckin,
   isWorkoutLog,
   searchExercises,
+  type CustomExerciseInput,
+  type Exercise,
   type ExerciseFilters,
   type ScheduleCheckin,
   type ScheduleCheckinInput,
   type WorkoutLog,
   type WorkoutLogInput,
 } from '@/lib/fitness-domain';
+import { readLocalList, writeLocalList } from '@/lib/local-json-list';
 
 const WORKOUT_LOGS_KEY = 'openfit.fitness.workout-logs.v1';
 const CHECKINS_KEY = 'openfit.fitness.schedule-checkins.v1';
+const CUSTOM_EXERCISES_KEY = 'openfit.fitness.custom-exercises.v1';
 
-function readLogs() {
-  if (typeof localStorage === 'undefined') return [];
-
-  try {
-    const parsed = JSON.parse(localStorage.getItem(WORKOUT_LOGS_KEY) ?? '[]') as unknown;
-    return Array.isArray(parsed)
-      ? parsed
-          .filter(isWorkoutLog)
-          .filter((log) => getCatalogExercise(log.exerciseId) !== null)
-          .map((log) => ({ ...log, schedule: log.schedule ?? null }))
-      : [];
-  } catch {
-    return [];
-  }
+function readCustomExercises() {
+  const list = readLocalList(CUSTOM_EXERCISES_KEY, isCustomExercise);
+  registerCustomExercises(list.items);
+  return list;
 }
 
-function writeLogs(logs: readonly WorkoutLog[]) {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(WORKOUT_LOGS_KEY, JSON.stringify(logs));
-  }
+function readLogs() {
+  // History looks exercise names up synchronously, so register the user's own ones first.
+  readCustomExercises();
+  return readLocalList(WORKOUT_LOGS_KEY, isWorkoutLog).items.map((log) => ({ ...log, schedule: log.schedule ?? null }));
+}
+
+function updateLogs(change: (logs: WorkoutLog[]) => WorkoutLog[]) {
+  const { items, unreadable } = readLocalList(WORKOUT_LOGS_KEY, isWorkoutLog);
+  writeLocalList(WORKOUT_LOGS_KEY, change(items), unreadable);
 }
 
 function readCheckins() {
-  if (typeof localStorage === 'undefined') return [];
-
-  try {
-    const parsed = JSON.parse(localStorage.getItem(CHECKINS_KEY) ?? '[]') as unknown;
-    return Array.isArray(parsed) ? parsed.filter(isScheduleCheckin) : [];
-  } catch {
-    return [];
-  }
+  return readLocalList(CHECKINS_KEY, isScheduleCheckin).items;
 }
 
-function writeCheckins(checkins: readonly ScheduleCheckin[]) {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(CHECKINS_KEY, JSON.stringify(checkins));
-  }
+function updateCheckins(change: (checkins: ScheduleCheckin[]) => ScheduleCheckin[]) {
+  const { items, unreadable } = readLocalList(CHECKINS_KEY, isScheduleCheckin);
+  writeLocalList(CHECKINS_KEY, change(items), unreadable);
 }
 
 const newestFirst = (left: { performedAt: string }, right: { performedAt: string }) =>
   right.performedAt.localeCompare(left.performedAt);
 
 export async function searchExerciseCatalog(query: string, filters: ExerciseFilters = {}) {
-  return searchExercises(EXERCISE_CATALOG, query, filters).slice(0, 100);
+  readCustomExercises();
+  return searchExercises(allExercises(), query, filters).slice(0, 100);
 }
 
 export async function getExerciseById(exerciseId: string) {
+  readCustomExercises();
   return getCatalogExercise(exerciseId);
 }
 
@@ -114,12 +109,12 @@ export async function saveWorkoutLogs(inputs: readonly WorkoutLogInput[]) {
     (input): WorkoutLog => ({ ...input, schedule: input.schedule ?? null, id: input.id ?? crypto.randomUUID() })
   );
   const ids = new Set(saved.map((log) => log.id));
-  writeLogs([...saved, ...readLogs().filter((item) => !ids.has(item.id))]);
+  updateLogs((logs) => [...saved, ...logs.filter((item) => !ids.has(item.id))]);
   return saved;
 }
 
 export async function deleteWorkoutLog(logId: string) {
-  writeLogs(readLogs().filter((log) => log.id !== logId));
+  updateLogs((logs) => logs.filter((log) => log.id !== logId));
 }
 
 export async function listCheckinsBetween(start: string, end: string) {
@@ -130,12 +125,12 @@ export async function listCheckinsBetween(start: string, end: string) {
 
 export async function saveCheckin(input: ScheduleCheckinInput) {
   const checkin: ScheduleCheckin = { ...input, id: input.id ?? crypto.randomUUID() };
-  writeCheckins([checkin, ...readCheckins().filter((item) => item.id !== checkin.id)]);
+  updateCheckins((checkins) => [checkin, ...checkins.filter((item) => item.id !== checkin.id)]);
   return checkin;
 }
 
 export async function deleteCheckin(checkinId: string) {
-  writeCheckins(readCheckins().filter((checkin) => checkin.id !== checkinId));
+  updateCheckins((checkins) => checkins.filter((checkin) => checkin.id !== checkinId));
 }
 
 export async function listActivityTimes(start: string) {
@@ -158,4 +153,37 @@ export async function latestScheduleActivity(scheduleId: string) {
     ),
   ].sort(newestFirst)[0];
   return latest ?? null;
+}
+
+export async function loadCustomExercises() {
+  return readCustomExercises().items;
+}
+
+/** Creates an exercise, or edits it when `id` is set. */
+export async function saveCustomExercise(input: CustomExerciseInput): Promise<Exercise> {
+  readCustomExercises();
+  const built = buildCustomExercise(input, allExercises(), () => crypto.randomUUID());
+  if ('problem' in built) throw new Error(built.problem);
+  await restoreCustomExercises([built.exercise]);
+  return built.exercise;
+}
+
+export async function restoreCustomExercises(exercises: readonly Exercise[]) {
+  const { items, unreadable } = readCustomExercises();
+  const ids = new Set(exercises.map((exercise) => exercise.id));
+  writeLocalList(CUSTOM_EXERCISES_KEY, [...items.filter((item) => !ids.has(item.id)), ...exercises], unreadable);
+  readCustomExercises();
+}
+
+/** Removes an unused exercise. Exercises with logged sets stay, because history needs their names. */
+export async function deleteCustomExercise(exerciseId: string) {
+  if (readLogs().some((log) => log.exerciseId === exerciseId)) throw new Error('This exercise has logged sets. Delete those entries first.');
+  const { items, unreadable } = readCustomExercises();
+  writeLocalList(CUSTOM_EXERCISES_KEY, items.filter((item) => item.id !== exerciseId), unreadable);
+  readCustomExercises();
+}
+
+/** Everything the backup file holds from this store. */
+export async function readAllForBackup() {
+  return { workouts: readLogs().sort(newestFirst), checkins: readCheckins().sort(newestFirst), exercises: readCustomExercises().items };
 }

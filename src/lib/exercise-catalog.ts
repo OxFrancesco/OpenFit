@@ -124,6 +124,21 @@ export const EXERCISE_MUSCLES = [
   'Full body',
 ] as const;
 
-export function getCatalogExercise(exerciseId: string) {
-  return EXERCISE_CATALOG.find((exercise) => exercise.id === exerciseId) ?? null;
+const customExercises = new Map<string, Exercise>();
+
+/** Makes the user's own exercises available to synchronous lookups. The fitness store calls this whenever it reads them. */
+export function registerCustomExercises(exercises: readonly Exercise[]) {
+  customExercises.clear();
+  for (const exercise of exercises) customExercises.set(exercise.id, exercise);
 }
+
+export function getCatalogExercise(exerciseId: string) {
+  return EXERCISE_CATALOG.find((exercise) => exercise.id === exerciseId) ?? customExercises.get(exerciseId) ?? null;
+}
+
+/** Bundled exercises plus the user's own. */
+export function allExercises(): Exercise[] {
+  return [...customExercises.values(), ...EXERCISE_CATALOG];
+}
+
+export const EXERCISE_EQUIPMENT = [...new Set(EXERCISE_CATALOG.map((exercise) => exercise.equipment))].sort();

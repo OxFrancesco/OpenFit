@@ -8,7 +8,63 @@ export type Exercise = {
   equipment: string;
   category: ExerciseCategory;
   aliases: string[];
+  /** Created by the user on this device rather than bundled with the app. */
+  custom?: boolean;
 };
+
+const CUSTOM_EXERCISE_PREFIX = 'custom-';
+export type CustomExerciseInput = {
+  id?: string;
+  name: string;
+  primaryMuscle: string;
+  equipment: string;
+  category: ExerciseCategory;
+};
+
+/** Returns the exercise to store, or a message explaining what to change. */
+export function buildCustomExercise(
+  input: CustomExerciseInput,
+  existing: readonly Exercise[],
+  newId: () => string
+): { exercise: Exercise } | { problem: string } {
+  const name = input.name.trim().replace(/\s+/g, ' ');
+  if (!name) return { problem: 'Enter a name for the exercise.' };
+  if (name.length > 80) return { problem: 'Use a name of 80 characters or fewer.' };
+  const key = normalizeSearchText(name);
+  if (existing.some((item) => item.id !== input.id && normalizeSearchText(item.name) === key)) {
+    return { problem: `${name} already exists.` };
+  }
+  return {
+    exercise: {
+      id: input.id ?? `${CUSTOM_EXERCISE_PREFIX}${newId()}`,
+      name,
+      primaryMuscle: input.primaryMuscle,
+      secondaryMuscles: [],
+      equipment: input.equipment,
+      category: input.category,
+      aliases: [],
+      custom: true,
+    },
+  };
+}
+
+export function isCustomExercise(value: unknown): value is Exercise {
+  if (!value || typeof value !== 'object') return false;
+  const exercise = value as Partial<Exercise>;
+  return (
+    typeof exercise.id === 'string' &&
+    exercise.id.startsWith(CUSTOM_EXERCISE_PREFIX) &&
+    typeof exercise.name === 'string' &&
+    exercise.name.trim().length > 0 &&
+    exercise.name.length <= 80 &&
+    typeof exercise.primaryMuscle === 'string' &&
+    typeof exercise.equipment === 'string' &&
+    ['strength', 'cardio', 'mobility'].includes(String(exercise.category)) &&
+    [exercise.secondaryMuscles, exercise.aliases].every(
+      (list) => Array.isArray(list) && list.every((item) => typeof item === 'string')
+    )
+  );
+}
 
 export type ExerciseFilters = {
   muscle?: string | null;

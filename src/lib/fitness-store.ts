@@ -1,10 +1,13 @@
 import * as ExpoCrypto from 'expo-crypto';
 import * as SQLite from 'expo-sqlite';
 
-import { EXERCISE_CATALOG } from '@/lib/exercise-catalog';
+import { allExercises, EXERCISE_CATALOG, registerCustomExercises } from '@/lib/exercise-catalog';
 import {
+  buildCustomExercise,
+  isCustomExercise,
   normalizeSearchText,
   searchExercises,
+  type CustomExerciseInput,
   type Exercise,
   type ExerciseFilters,
   type ScheduleCheckin,
@@ -14,7 +17,7 @@ import {
 } from '@/lib/fitness-domain';
 
 const DATABASE_NAME = 'openfit-fitness.db';
-const DATABASE_VERSION = 3;
+const DATABASE_VERSION = 4;
 const CATALOG_FINGERPRINT = catalogFingerprint();
 
 type ExerciseRow = { payload: string };
@@ -90,56 +93,68 @@ function mapCheckinRow(row: CheckinRow): ScheduleCheckin {
   };
 }
 
+type SqlRunner = Pick<SQLite.SQLiteDatabase, 'runAsync'>;
+
+async function upsertExercise(database: SqlRunner, exercise: Exercise) {
+  const searchable = [
+    exercise.name,
+    exercise.primaryMuscle,
+    ...exercise.secondaryMuscles,
+    exercise.equipment,
+    exercise.category,
+    ...exercise.aliases,
+  ].join(' ');
+  const muscles = [exercise.primaryMuscle, ...exercise.secondaryMuscles].map(normalizeSearchText).join('|');
+  await database.runAsync(
+    `INSERT INTO exercise_catalog
+      (id, name, primary_muscle, muscle_text, equipment, search_text, is_active, is_custom, payload)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name,
+       primary_muscle = excluded.primary_muscle,
+       muscle_text = excluded.muscle_text,
+       equipment = excluded.equipment,
+       search_text = excluded.search_text,
+       is_active = 1,
+       is_custom = excluded.is_custom,
+       payload = excluded.payload`,
+    [
+      exercise.id,
+      exercise.name,
+      normalizeSearchText(exercise.primaryMuscle),
+      `|${muscles}|`,
+      normalizeSearchText(exercise.equipment),
+      normalizeSearchText(searchable),
+      exercise.custom ? 1 : 0,
+      JSON.stringify(exercise),
+    ]
+  );
+}
+
 async function seedExerciseCatalog(database: SQLite.SQLiteDatabase) {
-  await database.runAsync('UPDATE exercise_catalog SET is_active = 0');
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    await transaction.execAsync('PRAGMA busy_timeout = 5000;');
+    await transaction.runAsync('UPDATE exercise_catalog SET is_active = 0 WHERE is_custom = 0');
+    for (const exercise of EXERCISE_CATALOG) await upsertExercise(transaction, exercise);
+    await transaction.runAsync(`
+      DELETE FROM exercise_catalog
+      WHERE is_active = 0
+        AND id NOT IN (SELECT DISTINCT exercise_id FROM workout_logs)
+    `);
+    await transaction.runAsync(
+      "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('catalog_fingerprint', ?)",
+      CATALOG_FINGERPRINT
+    );
+  });
+}
 
-  const statement = await database.prepareAsync(`
-    INSERT INTO exercise_catalog
-      (id, name, primary_muscle, muscle_text, equipment, search_text, is_active, payload)
-    VALUES ($id, $name, $primaryMuscle, $muscleText, $equipment, $searchText, 1, $payload)
-    ON CONFLICT(id) DO UPDATE SET
-      name = excluded.name,
-      primary_muscle = excluded.primary_muscle,
-      muscle_text = excluded.muscle_text,
-      equipment = excluded.equipment,
-      search_text = excluded.search_text,
-      is_active = 1,
-      payload = excluded.payload
-  `);
-
-  try {
-    for (const exercise of EXERCISE_CATALOG) {
-      const searchable = [
-        exercise.name,
-        exercise.primaryMuscle,
-        ...exercise.secondaryMuscles,
-        exercise.equipment,
-        exercise.category,
-        ...exercise.aliases,
-      ].join(' ');
-      const muscles = [exercise.primaryMuscle, ...exercise.secondaryMuscles]
-        .map(normalizeSearchText)
-        .join('|');
-
-      await statement.executeAsync({
-        $id: exercise.id,
-        $name: exercise.name,
-        $primaryMuscle: normalizeSearchText(exercise.primaryMuscle),
-        $muscleText: `|${muscles}|`,
-        $equipment: normalizeSearchText(exercise.equipment),
-        $searchText: normalizeSearchText(searchable),
-        $payload: JSON.stringify(exercise),
-      });
-    }
-  } finally {
-    await statement.finalizeAsync();
-  }
-
-  await database.runAsync(`
-    DELETE FROM exercise_catalog
-    WHERE is_active = 0
-      AND id NOT IN (SELECT DISTINCT exercise_id FROM workout_logs)
-  `);
+async function refreshCustomExercises(database: SQLite.SQLiteDatabase) {
+  const rows = await database.getAllAsync<ExerciseRow>(
+    'SELECT payload FROM exercise_catalog WHERE is_custom = 1 ORDER BY name ASC'
+  );
+  const exercises = rows.map((row) => parseExercise(row.payload)).filter(isCustomExercise);
+  registerCustomExercises(exercises);
+  return exercises;
 }
 
 async function openFitnessDatabase() {
@@ -222,24 +237,48 @@ async function openFitnessDatabase() {
     `);
   }
 
+  if (currentVersion < 4) {
+    if (!catalogColumns.some((column) => column.name === 'is_custom')) {
+      await database.execAsync(
+        'ALTER TABLE exercise_catalog ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0'
+      );
+    }
+    // Activities, sleep and daily values imported from wearables, files and Bluetooth sessions.
+    await database.execAsync(`
+      CREATE TABLE IF NOT EXISTS wearable_records (
+        source TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        start_time TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        imported_at TEXT NOT NULL,
+        PRIMARY KEY (source, kind, id)
+      );
+      CREATE INDEX IF NOT EXISTS wearable_records_start
+        ON wearable_records(kind, start_time DESC);
+      CREATE TABLE IF NOT EXISTS wearable_sync (
+        source TEXT PRIMARY KEY NOT NULL,
+        synced_at TEXT NOT NULL
+      );
+    `);
+  }
+
   const seeded = await database.getFirstAsync<{ value: string }>(
     "SELECT value FROM app_meta WHERE key = 'catalog_fingerprint'"
   );
   if (seeded?.value !== CATALOG_FINGERPRINT) {
     await seedExerciseCatalog(database);
-    await database.runAsync(
-      "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('catalog_fingerprint', ?)",
-      CATALOG_FINGERPRINT
-    );
   }
 
   if (currentVersion < DATABASE_VERSION) {
     await database.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   }
+  await refreshCustomExercises(database);
   return database;
 }
 
-function getDatabase() {
+/** One connection for everything stored in openfit-fitness.db. */
+export function getDatabase() {
   databasePromise ??= openFitnessDatabase().catch((error: unknown) => {
     databasePromise = null;
     throw error;
@@ -274,11 +313,11 @@ export async function searchExerciseCatalog(
 
   const where = `WHERE ${conditions.join(' AND ')}`;
   const rows = await database.getAllAsync<ExerciseRow>(
-    `SELECT payload FROM exercise_catalog ${where} ORDER BY name ASC LIMIT 100`,
+    `SELECT payload FROM exercise_catalog ${where} ORDER BY name ASC LIMIT 500`,
     parameters
   );
 
-  return searchExercises(rows.map((row) => parseExercise(row.payload)), query, filters);
+  return searchExercises(rows.map((row) => parseExercise(row.payload)), query, filters).slice(0, 100);
 }
 
 export async function getExerciseById(exerciseId: string) {
@@ -336,7 +375,6 @@ export async function getWorkoutLog(logId: string) {
   return row ? mapWorkoutRow(row) : null;
 }
 
-/** Most recent log and heaviest weight for each exercise. */
 /** Heaviest weight per exercise logged before `endIso`. */
 export async function bestWeightsBefore(endIso: string) {
   const database = await getDatabase();
@@ -350,6 +388,7 @@ export async function bestWeightsBefore(endIso: string) {
   return new Map(rows.map((row) => [row.exercise_id, row.best]));
 }
 
+/** Most recent log and heaviest weight for each exercise. */
 export async function summarizeExercises(exerciseIds: readonly string[]) {
   const ids = [...new Set(exerciseIds)];
   const latest = new Map<string, WorkoutLog>();
@@ -503,4 +542,49 @@ export async function latestScheduleActivity(scheduleId: string) {
     [scheduleId, scheduleId]
   );
   return row ? { scheduleDay: row.schedule_day, performedAt: row.performed_at } : null;
+}
+
+export async function loadCustomExercises() {
+  return refreshCustomExercises(await getDatabase());
+}
+
+/** Creates an exercise, or edits it when `id` is set. */
+export async function saveCustomExercise(input: CustomExerciseInput): Promise<Exercise> {
+  await loadCustomExercises();
+  const built = buildCustomExercise(input, allExercises(), () => ExpoCrypto.randomUUID());
+  if ('problem' in built) throw new Error(built.problem);
+  await restoreCustomExercises([built.exercise]);
+  return built.exercise;
+}
+
+export async function restoreCustomExercises(exercises: readonly Exercise[]) {
+  const database = await getDatabase();
+  for (const exercise of exercises) await upsertExercise(database, { ...exercise, custom: true });
+  await refreshCustomExercises(database);
+}
+
+/** Removes an unused exercise. Exercises with logged sets stay, because history needs their names. */
+export async function deleteCustomExercise(exerciseId: string) {
+  const database = await getDatabase();
+  const used = await database.getFirstAsync<{ id: string }>(
+    'SELECT id FROM workout_logs WHERE exercise_id = ? LIMIT 1',
+    exerciseId
+  );
+  if (used) throw new Error('This exercise has logged sets. Delete those entries first.');
+  await database.runAsync('DELETE FROM exercise_catalog WHERE id = ? AND is_custom = 1', exerciseId);
+  await refreshCustomExercises(database);
+}
+
+/** Everything the backup file holds from this store. */
+export async function readAllForBackup() {
+  const database = await getDatabase();
+  const checkins = await database.getAllAsync<CheckinRow>(
+    `SELECT id, schedule_id, schedule_day, entry_key, name, kind, performed_at
+     FROM schedule_checkins ORDER BY performed_at DESC`
+  );
+  return {
+    workouts: await listWorkoutLogs(null),
+    checkins: checkins.map(mapCheckinRow),
+    exercises: await loadCustomExercises(),
+  };
 }

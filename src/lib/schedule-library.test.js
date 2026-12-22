@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readScheduleLibrary, upsertScheduleTemplate } from './schedule-library';
+import { parseScheduleLibrary, readScheduleLibrary, serializeScheduleLibrary, upsertScheduleTemplate } from './schedule-library';
 import { scheduleDays, scheduleEntryKind, scheduleLogParams, workoutScheduleSchema } from './workout-schedule';
 import { exactScheduleMatch } from './workout-schedule-server';
 
@@ -21,6 +21,14 @@ describe('reusable schedules', () => {
     library = upsertScheduleTemplate(library, 'first', { ...plan, title: 'Edited' });
     expect(library.map(item => item.schedule.title)).toEqual(['Edited', 'Second']);
     expect(readScheduleLibrary(JSON.stringify(library), null)).toEqual(library);
+  });
+  test('one damaged plan neither hides nor erases the others', () => {
+    const damaged = { id: 'broken', schedule: { title: '' } };
+    const library = parseScheduleLibrary(JSON.stringify([{ id: 'good', schedule: plan }, damaged]), null);
+    expect(library.templates.map(item => item.id)).toEqual(['good']);
+    const saved = serializeScheduleLibrary({ ...library, templates: upsertScheduleTemplate(library.templates, 'new', plan) });
+    expect(JSON.parse(saved)).toContainEqual(damaged);
+    expect(readScheduleLibrary(saved, null).map(item => item.id)).toEqual(['new', 'good']);
   });
   test('an empty new library does not resurrect the deleted legacy schedule', () => {
     expect(readScheduleLibrary('[]', JSON.stringify(raw))).toEqual([]);

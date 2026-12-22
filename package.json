@@ -40,6 +40,8 @@
     "expo-task-manager": "~56.0.21",
     "expo-web-browser": "~56.0.5",
     "expo-widgets": "~56.0.22",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "0.8.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.85.3",
