@@ -1,0 +1,1 @@
+Real recordings from the MIT-licensed [python-fitparse](https://github.com/dtcooper/python-fitparse/tree/master/tests/files) test suite: a Garmin Edge 200 ride, a Garmin FR70 run and a Wahoo ELEMNT BOLT ride with developer fields. Expected values in `src/lib/activity-files.test.js` come from Garmin's official FIT SDK decoder.
