@@ -110,7 +110,7 @@ export function LiveHeartRate() {
         text: 'Discard',
         style: 'destructive',
         onPress: () => {
-          if (recording) void deleteWearableRecord('bluetooth', 'activity', new Date(recording.startedAt).toISOString());
+          if (recording) void deleteWearableRecord('bluetooth', 'activity', new Date(recording.startedAt).toISOString()).then(clearSnapshotCache);
           setRecording(null);
         },
       },

@@ -1,5 +1,5 @@
 import { getDatabase } from '@/lib/fitness-store';
-import { isLocalSource, isWearableRecord, recordRange, recordSortKey, type RecordWindow, type WearableRecord } from '../../shared/wearables';
+import { isLocalSource, isWearableRecord, mergeDays, recordRange, recordSortKey, type RecordWindow, type WearableRecord } from '../../shared/wearables';
 
 type Row = { payload: string };
 
@@ -15,12 +15,14 @@ function parseRow(row: Row): WearableRecord[] {
 /**
  * Adds or updates records of one source. With `replace`, that source's records
  * inside the window that are missing from `records` are removed first, so an
- * activity deleted at the provider also disappears here.
+ * activity deleted at the provider also disappears here. A day that is already
+ * stored keeps the values the new row does not mention.
  */
 export async function saveWearableRecords(source: string, records: readonly WearableRecord[], replace?: RecordWindow) {
   const database = await getDatabase();
   const importedAt = new Date().toISOString();
   await database.withExclusiveTransactionAsync(async (transaction) => {
+    await transaction.execAsync('PRAGMA busy_timeout = 5000;');
     if (replace) {
       const range = recordRange(replace);
       await transaction.runAsync(
@@ -30,8 +32,15 @@ export async function saveWearableRecords(source: string, records: readonly Wear
         [source, range.firstDay, range.lastDay, range.start, range.end]
       );
     }
-    for (const record of records) {
-      if (record.source !== source || !isWearableRecord(record)) continue;
+    for (const input of records) {
+      if (input.source !== source || !isWearableRecord(input)) continue;
+      let record = input;
+      if (input.kind === 'day') {
+        // An answer that lacks one data type must not erase what an earlier one said about the same day.
+        const row = await transaction.getFirstAsync<Row>("SELECT payload FROM wearable_records WHERE source = ? AND kind = 'day' AND id = ?", [source, input.id]);
+        const stored = row ? parseRow(row)[0] : undefined;
+        if (stored?.kind === 'day') [record] = mergeDays([stored, input]);
+      }
       await transaction.runAsync(
         `INSERT INTO wearable_records (source, kind, id, start_time, payload, imported_at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(source, kind, id) DO UPDATE SET

@@ -44,7 +44,8 @@ import {
 import { PROVIDER_MODULES } from "./providers";
 import { asRecord, ReauthRequired, Unauthorized } from "./providers/http";
 import { CLOUD_PROVIDERS, MAX_SYNC_DAYS } from "../../../shared/wearable-providers";
-import type { WearableSyncResponse } from "../../../shared/wearables";
+import type { SyncRange } from "./providers/types";
+import { parseLastDay, type WearableSyncResponse } from "../../../shared/wearables";
 import { isWebSocketUpgrade } from "./request-security";
 
 type AppEnv = Env & FitnessOAuthEnv & {
@@ -598,7 +599,7 @@ export class FittyHealthAgent extends Agent<AppEnv, HealthAgentState> {
   }
 
   /** Reads one provider for a date range and passes the result straight through. Nothing is stored here. */
-  private async syncFitnessProvider(provider: FitnessProvider, range: { start: Date; end: Date }): Promise<WearableSyncResponse> {
+  private async syncFitnessProvider(provider: FitnessProvider, range: SyncRange): Promise<WearableSyncResponse> {
     const module = PROVIDER_MODULES[provider];
     if (!module) throw new HttpError(409, `${CLOUD_PROVIDERS[provider].name} does not import data yet`);
     const now = Date.now();
@@ -789,12 +790,12 @@ function agentSubpath(pathname: string): string {
 
 
 
-function parseSyncRange(value: unknown): { start: Date; end: Date } {
+function parseSyncRange(value: unknown): SyncRange {
   const input = asRecord(value);
   const [start, end] = [input.start, input.end].map((item) => new Date(typeof item === "string" ? item : Number.NaN));
   const days = (end.getTime() - start.getTime()) / 86_400_000;
   if (!(days > 0 && days <= MAX_SYNC_DAYS + 1)) throw new HttpError(400, `Ask for at most ${MAX_SYNC_DAYS} days`);
-  return { start, end };
+  return { start, end, lastDay: parseLastDay(input.lastDay, end) };
 }
 
 function parseProviderKey(value: unknown): string {

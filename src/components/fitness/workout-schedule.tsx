@@ -141,13 +141,16 @@ export function WorkoutScheduleScreen() {
     void persist({ ...schedule, entries: schedule.entries.map((entry, i) => i === index ? { ...entry, exerciseId } : entry) });
   };
   const remove = async () => {
+    // Closing the screen saves unfinished typing, which would bring the deleted schedule back.
+    const kept = draft.current;
+    draft.current = { ...kept, unsaved: false };
     try {
       await deleteScheduleTemplate(id);
       if ((await loadActiveScheduleId()) === id) await saveActiveScheduleId(null);
       syncWidgets();
       setRemoving(false); closeScreen();
     }
-    catch { setRemoving(false); setError('Could not delete the schedule.'); }
+    catch { draft.current = kept; setRemoving(false); setError('Could not delete the schedule.'); }
   };
   const entryKeys = schedule ? scheduleEntryKeys(schedule) : [];
   const finishEditing = async () => {

@@ -95,6 +95,12 @@ export async function allPages(fetchPage: (token: string | null) => Promise<{ it
   throw new HttpError(502, "The provider returned too many pages");
 }
 
+/** A 4xx answer, such as a permission the user did not grant, stays the same however often we ask. */
+function isRefusal(reason: unknown) {
+  const status = reason instanceof HttpError ? Number(asRecord(reason.details).upstreamStatus) : Number.NaN;
+  return status >= 400 && status < 500;
+}
+
 /**
  * Loads each data type on its own, so one refused permission does not lose the
  * rest. A rejected token still stops everything, and if nothing loads at all
@@ -109,7 +115,8 @@ export async function collect(parts: Record<string, () => Promise<(WearableRecor
   if (failures.length === names.length) throw failures[0];
   return {
     records: results.flatMap((result) => (result.status === "fulfilled" ? result.value.filter((record): record is WearableRecord => record !== null) : [])),
-    warnings: names.filter((_, index) => results[index].status === "rejected")
+    warnings: names.filter((_, index) => results[index].status === "rejected"),
+    retry: failures.some((reason) => !isRefusal(reason))
   };
 }
 

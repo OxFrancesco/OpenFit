@@ -27,7 +27,7 @@ Deploy the worker before the app server.
 All are under `/agents/fitty-health-agent/{accountStorageId}` and need the bearer token.
 
 - `GET /status` reports that the account storage works.
-- `POST /fitness/sync/{provider}` with `{ start, end }` returns `{ provider, records, warnings }` for at most 31 days. `warnings` names data the provider refused.
+- `POST /fitness/sync/{provider}` with `{ start, end, lastDay }` returns `{ provider, records, warnings, retry }` for at most 32 days. `lastDay` is the user's own date at `end`. `warnings` names data that is missing, and `retry` says whether that looks temporary.
 - `POST /fitness/key/{provider}` with `{ key }` stores a personal key after checking it.
 - `POST /usage/{name}` counts a daily allowance.
 - `DELETE /account` ends provider access, erases everything stored for the account and returns `{ notRevoked }`.

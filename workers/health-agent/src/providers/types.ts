@@ -23,14 +23,15 @@ export type ProviderCredential = {
 
 export type TokenUpdate = Pick<ProviderCredential, "accessToken" | "expiresAt" | "refreshToken"> & { grantedScopes?: string[]; tokenType?: string };
 
-export type SyncRange = { start: Date; end: Date };
+/** `lastDay` is the user's own calendar date at `end`, which can differ from the UTC date. */
+export type SyncRange = { start: Date; end: Date; lastDay: string };
 
 export type SyncContext = SyncRange & {
   accessToken: string;
   fetchImpl: Fetch;
 };
 
-export type SyncResult = { records: WearableRecord[]; warnings: string[] };
+export type SyncResult = { records: WearableRecord[]; warnings: string[]; retry?: boolean };
 
 /**
  * Everything OpenFit needs from a brand. `oauth2.ts` supplies the connection

@@ -1,5 +1,7 @@
 # OpenFit
 
+> The coach, meal drafts and Google Health terms below describe retired features and are kept for history. See [README](README.md) for what OpenFit does today.
+
 OpenFit helps people understand and act on their own health and nutrition data while preserving clear safety and consent boundaries.
 
 ## Language

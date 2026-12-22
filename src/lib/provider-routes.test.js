@@ -45,12 +45,12 @@ test('every provider gets its callback from one origin, and an override wins', (
 });
 
 test('sync needs a session, a known provider and a sensible range, and passes on only valid records of that provider', async () => {
-  worker = () => Response.json({ provider: 'oura', records: [activity, { ...activity, id: '2', source: 'whoop' }, { kind: 'activity' }], warnings: ['Sleep', 7] });
+  worker = () => Response.json({ provider: 'oura', records: [activity, { ...activity, id: '2', source: 'whoop' }, { kind: 'activity' }], warnings: ['Sleep', 7], retry: true });
   expect((await sync.POST(post(range, 'bad'), { provider: 'oura' })).status).toBe(401);
   expect((await sync.POST(post(range), { provider: 'fitbit' })).status).toBe(404);
   expect((await sync.POST(post({ start: '2020-01-01', end: '2026-01-01' }), { provider: 'oura' })).status).toBe(400);
   expect(calls.some((call) => call.includes('agent.test'))).toBeFalse();
-  expect(await (await sync.POST(post(range), { provider: 'oura' })).json()).toEqual({ provider: 'oura', records: [activity], warnings: ['Sleep'] });
+  expect(await (await sync.POST(post(range), { provider: 'oura' })).json()).toEqual({ provider: 'oura', records: [activity], warnings: ['Sleep'], retry: true });
 });
 
 test('the reason to reconnect reaches the user, other worker errors stay generic', async () => {

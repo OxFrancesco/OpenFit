@@ -32,7 +32,7 @@ function body(payload: unknown): Json {
   if (status === 0) return asRecord(content);
   if (status === 401 || (typeof status === "number" && status >= 100 && status <= 102)) throw new Unauthorized("Withings");
   if (status === 601) throw new HttpError(429, "Withings is limiting requests. Try again later.");
-  throw new HttpError(502, "Withings returned an error", { upstreamStatus: status });
+  throw new HttpError(502, "Withings returned an error", { bodyStatus: status });
 }
 
 export const withings: ProviderModule = {
@@ -44,8 +44,9 @@ export const withings: ProviderModule = {
     scopes: ["user.metrics", "user.activity"],
     scopeSeparator: ",",
     extraTokenParams: { action: "requesttoken" },
-    // 503 is how Withings reports "invalid params", which includes a dead refresh token.
-    refusedRefresh: [401, 503],
+    refusedRefresh: [401],
+    // In the body, 503 means "invalid params", which includes a dead refresh token. As an HTTP status it is only an outage.
+    refusedRefreshBody: [503],
     unwrap: body,
     identify: async (token) => {
       const id = asId(token.userid);

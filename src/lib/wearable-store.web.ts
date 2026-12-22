@@ -1,5 +1,5 @@
 import { readLocalList, writeLocalList } from '@/lib/local-json-list';
-import { isLocalSource, isWearableRecord, recordRange, recordSortKey, type RecordWindow, type WearableRecord } from '../../shared/wearables';
+import { isLocalSource, isWearableRecord, mergeDays, recordRange, recordSortKey, type RecordWindow, type WearableRecord } from '../../shared/wearables';
 
 const RECORDS_KEY = 'openfit.wearables.records.v1';
 const SYNC_KEY = 'openfit.wearables.sync.v1';
@@ -21,10 +21,15 @@ function update(change: (items: WearableRecord[]) => WearableRecord[]) {
 export async function saveWearableRecords(source: string, records: readonly WearableRecord[], replace?: RecordWindow) {
   const added = new Map(records.filter((record) => record.source === source && isWearableRecord(record)).map((record) => [keyOf(record), record]));
   const range = replace && recordRange(replace);
-  update((items) => [
-    ...items.filter((item) => !added.has(keyOf(item)) && !(range && item.source === source && within(item, range, range.start))),
-    ...added.values(),
-  ]);
+  update((items) => {
+    const kept = items.filter((item) => !(range && item.source === source && within(item, range, range.start)));
+    // An answer that lacks one data type must not erase what an earlier one said about the same day.
+    for (const item of kept) {
+      const next = added.get(keyOf(item));
+      if (item.kind === 'day' && next?.kind === 'day') added.set(keyOf(item), mergeDays([item, next])[0]);
+    }
+    return [...kept.filter((item) => !added.has(keyOf(item))), ...added.values()];
+  });
 }
 
 export async function listWearableRecords(window: RecordWindow) {

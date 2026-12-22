@@ -109,7 +109,7 @@ test("connect, sync, renew an expired token once, then disconnect", async () => 
   outbound = [];
   provider = (request) => (request.url.includes("/oauth/token") ? tokens("2") : Response.json({ data: request.url.includes("daily_activity") ? [{ day: "2026-01-02", steps: 5000 }] : [], next_token: null }));
   const synced = await call("sync", "POST", "/fitness/sync/oura", range);
-  assert.deepEqual(synced.body, { provider: "oura", records: [{ kind: "day", id: "2026-01-02", source: "oura", date: "2026-01-02", metrics: { steps: 5000 } }], warnings: [] });
+  assert.deepEqual(synced.body, { provider: "oura", records: [{ kind: "day", id: "2026-01-02", source: "oura", date: "2026-01-02", metrics: { steps: 5000 } }], warnings: [], retry: false });
   assert.equal(outbound.filter((item) => item.url.includes("/oauth/token")).length, 1);
   assert.match(outbound[0].body, /refresh_token=refresh-1/);
   assert.equal((await call("sync", "POST", "/fitness/sync/oura", range)).status, 429, "an immediate repeat is held back");

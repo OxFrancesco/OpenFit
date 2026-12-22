@@ -45,7 +45,7 @@ function confirm(title: string, message: string, action: string, run: () => void
 export function ConnectionsScreen() {
   const theme = useTheme();
   const { isLoaded, isSignedIn } = useAuth();
-  const connections = useFitnessConnections(Boolean(isSignedIn));
+  const connections = useFitnessConnections(Boolean(isSignedIn), isLoaded);
   const [healthOn, setHealthOn] = useState<boolean | null>(null);
   const [keyProvider, setKeyProvider] = useState<CloudProviderId | null>(null);
 
@@ -254,7 +254,7 @@ function ProviderCard({
   const status = expired
     ? 'Access expired. Reconnect to keep importing.'
     : connected
-      ? [connection.externalAccountLabel, info.imports ? lastRead(lastSync) ?? 'Not imported yet' : 'Connected, nothing is imported']
+      ? [connection.externalAccountLabel, info.imports ? lastRead(lastSync) ?? 'No complete import yet' : 'Connected, nothing is imported']
           .filter(Boolean)
           .join(' · ')
       : undefined;

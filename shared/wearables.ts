@@ -201,6 +201,8 @@ export type WearableSyncResponse = {
   records: WearableRecord[];
   /** Data types the provider refused or failed to return; the rest is still usable. */
   warnings: string[];
+  /** True when a warning looks temporary, such as an outage, so the same period should be read again. */
+  retry?: boolean;
 };
 
 /** Sources that exist only on this device and survive sign-out. */
@@ -208,6 +210,12 @@ export const LOCAL_SOURCES = ['file', 'bluetooth'] as const;
 export const isLocalSource = (source: string) => (LOCAL_SOURCES as readonly string[]).includes(source);
 
 export type RecordWindow = { start: Date; end: Date };
+
+/** The user's own date for the end of a sync. Falls back to the UTC date when it is missing or cannot belong to that instant. */
+export function parseLastDay(value: unknown, end: Date) {
+  const nearby = [-1, 0, 1].map((days) => new Date(end.getTime() + days * 86_400_000).toISOString().slice(0, 10));
+  return typeof value === 'string' && nearby.includes(value) ? value : nearby[1];
+}
 
 export function calendarDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;

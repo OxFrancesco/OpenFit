@@ -15,7 +15,7 @@ import type {
 
 import { AccountError } from '../../shared/account-identity';
 import { CLOUD_PROVIDERS, isCloudProviderId, MAX_SYNC_DAYS } from '../../shared/wearable-providers';
-import { isWearableRecord, type WearableSyncResponse } from '../../shared/wearables';
+import { isWearableRecord, parseLastDay, type WearableSyncResponse } from '../../shared/wearables';
 
 const FITNESS_OAUTH_STATE_VERSION = 1;
 const FITNESS_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -247,7 +247,7 @@ export async function handleFitnessSync(request: Request, provider: ConnectableF
     }
     const response = await healthAgentFetch(subject, `/fitness/sync/${provider}`, {
       method: 'POST',
-      body: JSON.stringify({ start: start.toISOString(), end: end.toISOString() }),
+      body: JSON.stringify({ start: start.toISOString(), end: end.toISOString(), lastDay: parseLastDay(body.lastDay, end) }),
     });
     const data = await readAgentJson(response);
     if (!response.ok) return agentErrorResponse(response.status, data);
@@ -258,6 +258,7 @@ export async function handleFitnessSync(request: Request, provider: ConnectableF
       provider,
       records: data.records.filter((record) => isWearableRecord(record) && record.source === provider),
       warnings: data.warnings.filter((warning): warning is string => typeof warning === 'string').slice(0, 20),
+      retry: data.retry === true,
     } satisfies WearableSyncResponse);
   } catch (error) {
     return fitnessErrorResponse(error);

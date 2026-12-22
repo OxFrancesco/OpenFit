@@ -21,6 +21,7 @@ import { Spacing } from '@/constants/theme';
 import { useDeviceWorkouts } from '@/hooks/use-device-workouts';
 import { useTheme } from '@/hooks/use-theme';
 import { getCatalogExercise } from '@/lib/exercise-catalog';
+import { clearSnapshotCache } from '@/lib/health-cache';
 import {
   formatWeight,
   type ScheduleCheckin,
@@ -378,7 +379,10 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
                         workout={activity}
                         onDelete={
                           isLocalSource(source) && activity.id.startsWith(`${source}:`)
-                            ? () => remove(`Delete ${activity.name}?`, () => deleteWearableRecord(source, 'activity', activity.id.slice(separator + 1)))
+                            ? () => remove(`Delete ${activity.name}?`, async () => {
+                                await deleteWearableRecord(source, 'activity', activity.id.slice(separator + 1));
+                                clearSnapshotCache();
+                              })
                             : undefined
                         }
                       />

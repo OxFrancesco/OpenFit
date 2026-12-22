@@ -132,4 +132,4 @@ export function sourceName(source: string) {
 }
 
 /** The longest range one sync may ask for. */
-export const MAX_SYNC_DAYS = 31;
+export const MAX_SYNC_DAYS = 32;

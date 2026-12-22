@@ -38,6 +38,14 @@ for (const [name, store] of Object.entries(stores)) {
       expect((await ids(store)).sort()).toEqual(['mine', 'new', 'old']);
     });
 
+    test('an answer without one data type keeps what is stored for that day', async () => {
+      await store.saveWearableRecords('oura', [day('oura', '2026-09-10', { steps: 5, 'recovery-score': 80 })]);
+      await store.saveWearableRecords('oura', [day('oura', '2026-09-10', { steps: 9 })]);
+      expect(await store.listWearableRecords(window)).toMatchObject([{ metrics: { steps: 9, 'recovery-score': 80 } }]);
+      await store.saveWearableRecords('oura', [day('oura', '2026-09-10', { steps: 9 })], window);
+      expect((await store.listWearableRecords(window))[0].metrics).toEqual({ steps: 9 });
+    });
+
     test('ignores records of another source and records that are not valid', async () => {
       await store.saveWearableRecords('oura', [activity('polar', 'x', '2026-09-10T08:00:00Z'), { kind: 'activity', id: 'y', source: 'oura' }]);
       expect(await ids(store)).toEqual([]);

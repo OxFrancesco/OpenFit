@@ -5,7 +5,7 @@ import { ReauthRequired, Unauthorized } from "./http";
 import { durationSeconds } from "./polar";
 
 // Response bodies follow each provider's published examples (linked in the modules). No real account was used.
-const range = { start: new Date("2026-01-01T00:00:00Z"), end: new Date("2026-01-10T00:00:00Z"), accessToken: "access" };
+const range = { start: new Date("2026-01-01T00:00:00Z"), end: new Date("2026-01-10T00:00:00Z"), lastDay: "2026-01-10", accessToken: "access" };
 const env = Object.fromEntries(["OURA", "WHOOP", "WITHINGS", "POLAR", "WAHOO"].flatMap((name) => [[`${name}_CLIENT_ID`, "client"], [`${name}_CLIENT_SECRET`, "secret"]]));
 
 /** Answers by the first route whose key appears in the URL or form body, and records every call. */
@@ -138,6 +138,23 @@ describe("failures", () => {
     await expect(sync("oura", { usercollection: () => new Response("busy", { status: 429 }) })).rejects.toMatchObject({ status: 429 });
   });
 
+  test("only temporary failures ask for the same period again", async () => {
+    const answers = (status) => ({ daily_spo2: new Response("", { status }), usercollection: { data: [] } });
+    expect(await sync("oura", answers(403))).toMatchObject({ warnings: ["Blood oxygen"], retry: false });
+    expect(await sync("oura", answers(503))).toMatchObject({ warnings: ["Blood oxygen"], retry: true });
+    expect(await sync("oura", answers(429))).toMatchObject({ warnings: ["Blood oxygen"], retry: true });
+  });
+
+  test("Garmin and Polar are asked for the user's own date, and Garmin grams become kilograms", async () => {
+    const weight = (value) => ({ "weight-service": { dailyWeightSummaries: [{ allWeightMetrics: [{ calendarDate: "2026-01-11", weight: value }] }] } });
+    const garmin = await sync("garmin-personal", weight(81_500), { lastDay: "2026-01-11" });
+    expect(garmin.day("2026-01-11")).toEqual({ weight: 81.5 });
+    expect((await sync("garmin-personal", weight(81.5))).day("2026-01-11")).toEqual({ weight: 81.5 });
+    expect(garmin.calls.every((call) => call.url.includes("2026-01-11"))).toBeTrue();
+    const polar = await sync("polar", { exercises: [], "users/": {} , activities: [] }, { lastDay: "2026-01-11", start: new Date("2025-12-01T00:00:00Z") });
+    expect(polar.calls.find((call) => call.url.includes("activities")).url).toContain("from=2025-12-15&to=2026-01-11");
+  });
+
   test("Withings errors hidden in a 200 response are noticed", async () => {
     await expect(sync("withings", { "": () => Response.json({ status: 401, body: {} }) })).rejects.toBeInstanceOf(Unauthorized);
     await expect(sync("withings", { "": () => Response.json({ status: 601, body: {} }) })).rejects.toMatchObject({ status: 429 });
@@ -182,6 +199,10 @@ describe("connections", () => {
     expect(await withings({ status: 0, body: { ...token, userid: 363 } })).toMatchObject({ refreshToken: "r" });
     await expect(withings({ status: 503, body: {}, error: "Invalid Params: invalid refresh_token" })).rejects.toBeInstanceOf(ReauthRequired);
     await expect(withings({ status: 601, body: {} })).rejects.toMatchObject({ status: 429 });
+    // An outage must not cost the user the connection.
+    const outage = await withings(new Response("", { status: 503 })).catch((error) => error);
+    expect(outage).toMatchObject({ status: 502 });
+    expect(outage).not.toBeInstanceOf(ReauthRequired);
   });
 
   test("Withings revocation is signed", async () => {

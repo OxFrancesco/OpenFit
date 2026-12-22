@@ -64,7 +64,7 @@ function messageFromCompletion(completion: FitnessOAuthCompletionParams) {
   }
 }
 
-export function useFitnessConnections(googleConnected: boolean) {
+export function useFitnessConnections(googleConnected: boolean, authReady: boolean) {
   const routeParams = useLocalSearchParams<FitnessOAuthRouteParams>();
   const routeProvider = routeParams.provider;
   const routeStatus = routeParams.status;
@@ -91,6 +91,7 @@ export function useFitnessConnections(googleConnected: boolean) {
   const [notice, setNotice] = useState<string | null>(null);
   const operationRef = useRef<ConnectableFitnessProviderId | null>(null);
   const refreshRequestRef = useRef(0);
+  const handledCompletion = useRef<FitnessOAuthCompletionParams | null>(null);
 
   const refresh = useCallback(async () => {
     const requestId = ++refreshRequestRef.current;
@@ -168,7 +169,8 @@ export function useFitnessConnections(googleConnected: boolean) {
   );
 
   useEffect(() => {
-    if (!completion) {
+    // Before the sign-in has loaded, the request would fail or be sent twice.
+    if (!completion || !authReady) {
       return;
     }
 
@@ -177,7 +179,8 @@ export function useFitnessConnections(googleConnected: boolean) {
 
     async function processCompletion() {
       await Promise.resolve();
-      if (!active) return;
+      if (!active || handledCompletion.current === activeCompletion) return;
+      handledCompletion.current = activeCompletion;
 
       setBusyProvider(activeCompletion.provider);
       try {
@@ -218,7 +221,7 @@ export function useFitnessConnections(googleConnected: boolean) {
     return () => {
       active = false;
     };
-  }, [completion, finalizeCompletion, importNow, refresh]);
+  }, [authReady, completion, finalizeCompletion, importNow, refresh]);
 
   const connect = useCallback(
     async (provider: ConnectableFitnessProviderId) => {

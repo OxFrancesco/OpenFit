@@ -37,7 +37,7 @@ export const garminPersonal: ProviderModule = {
   async revoke() {},
 
   async sync(context) {
-    const range = { startDate: isoDay(context.start), endDate: isoDay(context.end) };
+    const range = { startDate: isoDay(context.start), endDate: context.lastDay };
     const get = (path: string) => providerJson(context.fetchImpl, "Garmin", `${API}${path}`, { headers: bearer(context.accessToken) });
     const result = await collect({
       Workouts: () => activities(context, range),
@@ -61,11 +61,17 @@ export const garminPersonal: ProviderModule = {
       Weight: async () =>
         asList(asRecord(await get(`/weight-service/weight/range/${range.startDate}/${range.endDate}?includeAll=true`)).dailyWeightSummaries)
           .flatMap((day) => asList(day.allWeightMetrics))
-          .map((item) => wearableDay(SOURCE, String(item.calendarDate), { weight: reading(item.weight), "body-fat": reading(item.bodyFat) }))
+          .map((item) => wearableDay(SOURCE, String(item.calendarDate), { weight: kilograms(item.weight), "body-fat": reading(item.bodyFat) }))
     });
     return { ...result, records: joinDays(result.records) };
   }
 };
+
+/** Garmin Connect reports grams, but the personal API does not document its unit. No person weighs 1,000 kg or 1,000 g. */
+function kilograms(value: unknown) {
+  const weight = reading(value);
+  return weight !== null && weight >= 1000 ? weight / 1000 : weight;
+}
 
 /** The response body is the bare token. Its own `exp` claim says how long it lasts. */
 async function accessToken(key: string, fetchImpl: Fetch): Promise<TokenUpdate> {

@@ -21,6 +21,8 @@ type Options = {
   refreshable?: boolean;
   /** Statuses that mean the refresh token itself is dead. Defaults to 400 and 401. */
   refusedRefresh?: readonly number[];
+  /** The same, for a provider that reports errors in the body of an HTTP 200 response. */
+  refusedRefreshBody?: readonly number[];
   /** Reads who connected, and does any first-time registration the provider asks for. */
   identify(token: Json, accessToken: string, fetchImpl: Fetch): Promise<{ id: string; label?: string }>;
 };
@@ -53,9 +55,10 @@ export function oauth2(options: Options): Pick<ProviderModule, "id" | "requiredE
       });
       return (options.unwrap ?? asRecord)(asRecord(await response.json().catch(() => null)));
     } catch (error) {
-      const upstream = error instanceof HttpError ? asRecord(error.details).upstreamStatus : 401;
+      const { upstreamStatus, bodyStatus } = error instanceof HttpError ? asRecord(error.details) : { upstreamStatus: 401 };
+      const refused = refusals.includes(Number(upstreamStatus)) || options.refusedRefreshBody?.includes(Number(bodyStatus));
       // A refused refresh means the grant is gone. Anything else may be temporary, so the stored token is kept.
-      if (action === "refresh" && refusals.includes(Number(upstream))) throw new ReauthRequired(name);
+      if (action === "refresh" && refused) throw new ReauthRequired(name);
       throw error instanceof HttpError ? error : new HttpError(502, `${name} did not accept the connection`);
     }
   }

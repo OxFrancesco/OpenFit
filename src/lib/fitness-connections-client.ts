@@ -6,7 +6,7 @@ import type {
   FitnessOAuthStartResponse,
 } from '@/lib/fitness-connections-contract';
 import { clerkAuthHeaders } from '@/lib/clerk-session';
-import type { WearableSyncResponse } from '../../shared/wearables';
+import { calendarDate, type WearableSyncResponse } from '../../shared/wearables';
 
 export async function fetchFitnessConnections() {
   return fetchApiJson<FitnessConnectionsResponse>('/api/fitness/connections', {
@@ -57,7 +57,7 @@ export async function syncFitnessProvider(provider: ConnectableFitnessProviderId
   return fetchApiJson<WearableSyncResponse>(`/api/fitness/${provider}/sync`, {
     method: 'POST',
     headers: await fitnessConnectionAuthHeaders(),
-    body: JSON.stringify({ start: start.toISOString(), end: end.toISOString() }),
+    body: JSON.stringify({ start: start.toISOString(), end: end.toISOString(), lastDay: calendarDate(end) }),
   });
 }
 

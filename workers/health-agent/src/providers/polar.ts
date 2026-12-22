@@ -48,14 +48,15 @@ export const polar: ProviderModule = {
     });
   },
 
-  async sync({ accessToken, end, fetchImpl, start }) {
+  async sync({ accessToken, fetchImpl, lastDay, start }) {
     const get = (path: string) => providerJson(fetchImpl, "Polar", `${API}/v3/${path}`, { headers: bearer(accessToken) });
-    const from = new Date(Math.max(start.getTime(), addDays(end, 1 - MAX_DAYS).getTime()));
-    const inRange = (date: unknown) => typeof date === "string" && date >= isoDay(start) && date <= isoDay(addDays(end, 1));
+    const earliest = isoDay(addDays(new Date(lastDay), 1 - MAX_DAYS));
+    const from = isoDay(start) > earliest ? isoDay(start) : earliest;
+    const inRange = (date: unknown) => typeof date === "string" && date >= isoDay(start) && date <= lastDay;
     const result = await collect({
       Workouts: async () => asList(await get("exercises")).map(exercise).filter((record) => record !== null && record.endTime >= start.toISOString()),
       Activity: async () =>
-        asList(await get(`users/activities?${new URLSearchParams({ from: isoDay(from), to: isoDay(end) })}`)).map((item) =>
+        asList(await get(`users/activities?${new URLSearchParams({ from, to: lastDay })}`)).map((item) =>
           wearableDay(SOURCE, String(item.start_time).slice(0, 10), {
             steps: reading(item.steps, 0),
             "active-energy-burned": reading(item.active_calories, 0),
