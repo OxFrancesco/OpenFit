@@ -53,8 +53,8 @@ export function FitnessScreen() {
     navigation.setOptions({
       headerRight: () => (
         <Appbar.Action
-          icon="link-variant"
-          accessibilityLabel="Connections"
+          icon="watch"
+          accessibilityLabel="Wearables and apps"
           onPress={() => router.push('/connections' as unknown as Href)}
         />
       ),
@@ -291,7 +291,7 @@ function ExerciseRow({
         onPress={() => router.push(href)}
         style={({ pressed }) => [
           styles.exerciseRow,
-          styles.flex,
+          { flex: 1 },
           { borderRadius: index === 0 ? 24 : 8 },
           { backgroundColor: theme.card, borderColor: theme.separator },
           pressed && styles.pressed,

@@ -74,18 +74,6 @@ export default function SettingsScreen() {
             }}
           />
 
-          {Platform.OS !== 'web' && <View style={{ gap: 16 }}>
-            <ThemedText type="subtitle">{healthSourceName}</ThemedText>
-            <Button mode="contained" loading={busy} disabled={busy || !userId} onPress={refresh}>Choose permissions and refresh</Button>
-            <Button mode="outlined" disabled={busy} onPress={() => void openHealthSettings()}>Manage health permissions</Button>
-            <Button disabled={busy} onPress={disconnect}>Disconnect device health</Button>
-            {message && <ThemedText type="small" accessibilityRole="alert">{message}</ThemedText>}
-          </View>}
-
-          <BackupSettings />
-          <HealthExportSettings />
-          {Platform.OS !== 'web' && <Button mode="outlined" onPress={() => router.push('/permissions')}>Notifications and widget permissions</Button>}
-
           <View style={{ borderRadius: 28, overflow: 'hidden', backgroundColor: theme.surfaceContainer }}>
             <List.Item
               accessibilityRole="button"
@@ -106,6 +94,18 @@ export default function SettingsScreen() {
               />
             ) : null}
           </View>
+
+          {Platform.OS !== 'web' && <View style={{ gap: 16 }}>
+            <ThemedText type="subtitle">{healthSourceName}</ThemedText>
+            <Button mode="contained" loading={busy} disabled={busy || !userId} onPress={refresh}>Choose permissions and refresh</Button>
+            <Button mode="outlined" disabled={busy} onPress={() => void openHealthSettings()}>Manage health permissions</Button>
+            <Button disabled={busy} onPress={disconnect}>Disconnect device health</Button>
+            {message && <ThemedText type="small" accessibilityRole="alert">{message}</ThemedText>}
+          </View>}
+
+          <BackupSettings />
+          <HealthExportSettings />
+          {Platform.OS !== 'web' && <Button mode="outlined" onPress={() => router.push('/permissions')}>Notifications and widget permissions</Button>}
 
           <View
             style={{

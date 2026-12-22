@@ -26,6 +26,11 @@ for (const [name, store] of Object.entries(stores)) {
       expect(await store.listWearableRecords(window)).toMatchObject([{ id: 'a', name: 'Edited' }]);
     });
 
+    test('workouts of any age can be listed, newest first', async () => {
+      await store.saveWearableRecords('file', [activity('file', 'old', '2015-10-13T15:43:15Z'), activity('file', 'new', '2026-09-10T08:00:00Z'), day('file', '2026-09-10', { steps: 1 })]);
+      expect((await store.listWearableActivities()).map((record) => record.id)).toEqual(['new', 'old']);
+    });
+
     test('a complete sync removes what the provider deleted, only in its window and source', async () => {
       await store.saveWearableRecords('oura', [activity('oura', 'old', '2026-09-02T08:00:00Z'), activity('oura', 'gone', '2026-09-10T08:00:00Z'), day('oura', '2026-09-10', { steps: 5 })]);
       await store.saveWearableRecords('file', [activity('file', 'mine', '2026-09-10T08:00:00Z')]);

@@ -5,7 +5,7 @@ import { ConnectionsScreen } from '@/components/fitness/connections';
 export default function ConnectionsRoute() {
   return (
     <>
-      <Stack.Screen options={{ title: 'Connections' }} />
+      <Stack.Screen options={{ title: 'Wearables and apps' }} />
       <ConnectionsScreen />
     </>
   );

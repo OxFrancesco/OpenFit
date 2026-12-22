@@ -28,6 +28,8 @@ import { getDefaultGoal, getMetricDef, SLEEP_CARD_ID } from '@/lib/metric-catalo
 import { buildWidgetData, emptyWidgetData, getWidgetMetricIds } from '@/lib/widget-data';
 import { syncWidgets } from '@/lib/widget-sync';
 import type { HealthMetric, HealthSnapshot } from '@/lib/health-data';
+/** Without a network the sign-in service never reports back, and an endless spinner helps nobody. */
+const SIGN_IN_PATIENCE_MS = 8_000;
 type LoadState = 'idle' | 'loading' | 'loaded' | 'error';
 type DashboardRangeDays = 1 | 7 | 14 | 30 | 90;
 
@@ -91,6 +93,12 @@ export default function HomeScreen() {
     return () => { active = false; ++generation.current; };
   }, [accountLoaded, userId]));
 
+  const [signInSlow, setSignInSlow] = useState(false);
+  useEffect(() => {
+    if (accountLoaded) return;
+    const timer = setTimeout(() => setSignInSlow(true), SIGN_IN_PATIENCE_MS);
+    return () => clearTimeout(timer);
+  }, [accountLoaded]);
   const ready = connected || hasWearables;
   const loadHealth = useCallback(async () => {
     if (!ready || !userId) return;
@@ -157,6 +165,19 @@ export default function HomeScreen() {
   // ── Auth gate: sign-in screen when not authenticated ──
   if (!userId || !ready) {
     // Avoid flashing the sign-in screen while the stored session restores.
+    if (!accountLoaded && signInSlow) {
+      return (
+        <View style={[styles.signInScreen, { backgroundColor: theme.background }]}>
+          <ThemedText type="subtitle">Sign-in is not responding</ThemedText>
+          <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>
+            Check your connection. This page continues by itself once sign-in works. Workouts on this device work offline.
+          </ThemedText>
+          <Button mode="contained" onPress={() => router.push('/fitness')}>
+            Open workouts
+          </Button>
+        </View>
+      );
+    }
     if (restoring || !accountLoaded) {
       return (
         <View style={[styles.signInScreen, { backgroundColor: theme.background }]}>
@@ -610,6 +631,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: Spacing.six,
     paddingBottom: Spacing.six * 3,
+    paddingHorizontal: Spacing.four,
+    gap: Spacing.three,
   },
   signInScroll: { flexGrow: 1, padding: 24, alignItems: 'center' },
   connectionCard: { borderRadius: 32, padding: 28, gap: 20 },

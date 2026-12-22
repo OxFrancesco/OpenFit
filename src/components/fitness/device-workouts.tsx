@@ -16,7 +16,7 @@ export function ActivityRow({ workout, onDelete }: { workout: ExerciseSummary; o
     workout.distanceKm ? `${number(workout.distanceKm, 2)} km` : null,
     workout.caloriesKcal ? `${number(workout.caloriesKcal)} kcal` : null,
     workout.avgHeartRate ? `${number(workout.avgHeartRate)} bpm` : null,
-    workout.elevationGainM ? `${number(workout.elevationGainM)} m up` : null,
+    workout.elevationGainM ? `${number(workout.elevationGainM)} m climb` : null,
   ].filter((stat): stat is string => stat !== null);
   const origin = [workout.startTime ? formatTime(workout.startTime) : null, ...(workout.sources ?? [])].filter(Boolean).join(' · ');
 

@@ -53,7 +53,7 @@ import {
 import { dedupeExercises } from '@/lib/device-health-core';
 import type { ExerciseSummary } from '@/lib/health-data';
 import { activitySummary } from '@/lib/wearable-merge';
-import { deleteWearableRecord, listWearableRecords } from '@/lib/wearable-store';
+import { deleteWearableRecord, listWearableActivities } from '@/lib/wearable-store';
 import { isLocalSource } from '../../../shared/wearables';
 import { syncTrainingWidgets } from '@/lib/training-widget-sync';
 
@@ -93,14 +93,15 @@ async function loadHistory(): Promise<HistoryData> {
   const now = new Date();
   const start = addDays(startOfWeek(now), -7 * (HISTORY_WEEKS - 1)).toISOString();
   const end = addDays(startOfLocalDay(now), 1).toISOString();
-  const [logs, checkins, plan, priorBestKg, records] = await Promise.all([
+  const [logs, checkins, plan, priorBestKg, activities] = await Promise.all([
     listWorkoutLogsBetween(start, end),
     listCheckinsBetween(start, end),
     loadTodayPlan({ now }).catch(() => null),
     bestWeightsBefore(start),
-    listWearableRecords({ start: new Date(start), end: new Date(end) }),
+    // All of them: an imported file is often older than the calendar, and the day arrows can still reach it.
+    listWearableActivities(),
   ]);
-  const imported = records.flatMap((record) => (record.kind === 'activity' ? [activitySummary(record)] : []));
+  const imported = activities.map(activitySummary);
   // Logs saved from a plan before entries were linked copied the plan text into notes; hide that copy.
   const copiedPrefixes = (plan?.library ?? []).flatMap((item) => scheduleDays(item.schedule).map((day) => `${day} · `));
   for (const log of logs) {

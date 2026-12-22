@@ -443,6 +443,9 @@ export function TodayPlanSection() {
         <Button mode="contained" icon="plus" onPress={() => router.push(href('/workout-schedule', { create: '1' }))}>
           Add a schedule
         </Button>
+        <Button mode="outlined" onPress={() => router.setParams({ section: 'exercises' })}>
+          Log an exercise without a plan
+        </Button>
         {snackbar}
       </View>
     );

@@ -557,7 +557,6 @@
           "bluetoothAlwaysPermission": "OpenFit uses Bluetooth to show live heart rate from a chest strap, armband or watch during a workout."
         }
       ],
-      "expo-audio",
       "expo-asset",
       "expo-sqlite",
       "@clerk/expo",

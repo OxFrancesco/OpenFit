@@ -103,6 +103,7 @@ export function ConnectionsScreen() {
           </ThemedText>
         ) : null}
         {connections.notice ? <ThemedText accessibilityLiveRegion="polite">{connections.notice}</ThemedText> : null}
+        {!isLoaded ? <ThemedText themeColor="textSecondary">Checking your account…</ThemedText> : null}
         {isLoaded && !isSignedIn ? (
           <Card icon="account-circle" title="Sign in first" detail="Your OpenFit account keeps these connections encrypted on the server.">
             <Button mode="contained" onPress={() => router.push('/account')}>

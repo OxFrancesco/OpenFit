@@ -55,6 +55,12 @@ export async function listWearableRecords(window: RecordWindow) {
   return rows.flatMap(parseRow).filter((record) => record.kind === 'day' || Date.parse(record.endTime) > window.start.getTime());
 }
 
+/** Every stored workout, however old, newest first. */
+export async function listWearableActivities() {
+  const rows = await (await getDatabase()).getAllAsync<Row>("SELECT payload FROM wearable_records WHERE kind = 'activity' ORDER BY start_time DESC");
+  return rows.flatMap(parseRow).flatMap((record) => (record.kind === 'activity' ? [record] : []));
+}
+
 export async function hasWearableRecords() {
   return Boolean(await (await getDatabase()).getFirstAsync('SELECT id FROM wearable_records LIMIT 1'));
 }

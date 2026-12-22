@@ -35,6 +35,10 @@ export async function listWearableRecords(window: RecordWindow) {
     .sort(newestFirst);
 }
 
+export async function listWearableActivities() {
+  return read().items.flatMap((record) => (record.kind === 'activity' ? [record] : [])).sort(newestFirst);
+}
+
 export async function hasWearableRecords() {
   return read().items.length > 0;
 }
