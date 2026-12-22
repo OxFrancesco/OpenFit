@@ -8,72 +8,52 @@ import {
 
 export default function SupportScreen() {
   return (
-    <LegalPage title="OpenFit Support" updated="September 10, 2026">
+    <LegalPage title="OpenFit Support" updated="December 22, 2026">
       <LegalSection title="Contact">
         <LegalParagraph>Email: {OPENFIT_CONTACT_EMAIL}</LegalParagraph>
       </LegalSection>
 
       <LegalSection title="What OpenFit Does">
         <LegalParagraph>
-          OpenFit shows device health data in a configurable dashboard with activity rings, metric
-          cards, and home-screen widgets. It also provides a searchable exercise library, a
-          device-local manual gym log, and approval-gated Strava and Garmin account connections.
-          The current Strava and Garmin integrations are connection-only and do not import or sync
-          provider activities.
+          OpenFit is a gym log with plans and history that also shows health data from your phone and wearables in a dashboard and
+          home-screen widgets.
         </LegalParagraph>
       </LegalSection>
 
       <LegalSection title="Common Questions">
         <LegalBullet>
-          Medical advice: OpenFit is a personal wellness utility and does not provide medical
-          advice, diagnosis, or treatment.
+          My watch or ring does not show up: turn on Apple Health or Health Connect sync in the brand&apos;s own app, then allow OpenFit to
+          read it from the Health tab. Data the brand does not share stays empty.
         </LegalBullet>
         <LegalBullet>
-          On Android, connect Health Connect from the dashboard and choose the data types OpenFit may read.
+          Connect an account directly: open Workouts and tap the watch icon. It lists what this server supports, what still has to be
+          set up, and what needs the company&apos;s approval.
         </LegalBullet>
         <LegalBullet>
-          On iPhone, connect Apple Health from the dashboard. Missing records or denied read permissions appear as unavailable data. OpenFit does not write health records.
+          Import a workout: export a FIT, TCX or GPX file from the brand&apos;s app or website, then choose Import under Wearables and apps.
         </LegalBullet>
         <LegalBullet>
-          Manual gym log: Entries stay on the current device in local SQLite storage or, on web, in
-          browser storage. Delete individual entries in Fitness; clearing app or site data removes
-          the remaining local log.
+          A heart-rate sensor is not found: wear it so it switches on, close other apps that use it, and turn on heart-rate broadcast
+          if it is a watch.
         </LegalBullet>
         <LegalBullet>
-          Strava and Garmin: Sign in to OpenFit first. The connection is available only when the
-          hosted server has valid provider credentials and the required approval. Strava additionally
-          requires written clearance for this use under its June 1, 2026 API Policy; Garmin requires
-          Garmin Connect Developer Program approval.
+          Change phones: save a backup in Settings, then restore it on the new phone. Connected accounts have to be connected again.
         </LegalBullet>
         <LegalBullet>
-          Disconnect Strava or Garmin: In Fitness, choose Disconnect for the provider. OpenFit asks
-          the provider to revoke access or delete the registration before deleting the encrypted
-          per-user credential. If that request fails, revoke OpenFit in the provider account first,
-          then choose Remove from OpenFit to erase OpenFit&apos;s encrypted credential. This fallback does not
-          itself revoke provider access. Contact support if either step remains unavailable.
+          Disconnect: use Settings for Apple Health or Health Connect, and Wearables and apps for accounts. If a company does not
+          confirm that access ended, remove OpenFit in its own settings, then choose Remove from OpenFit.
         </LegalBullet>
         <LegalBullet>
-          To disconnect device health, use Settings. Revoke access in Apple Health or Health Connect settings. Google sign-in is separate from health permissions.
-        </LegalBullet>
-        <LegalBullet>
-          Revoke Apple Health: Open the iOS Health app or iOS Settings, find OpenFit under Health
-          permissions, and turn off access.
+          Medical advice: OpenFit is a personal wellness utility, not a medical device. It does not provide medical advice, diagnosis,
+          or treatment.
         </LegalBullet>
       </LegalSection>
 
       <LegalSection title="Data Deletion">
         <LegalParagraph>
-          Email {OPENFIT_CONTACT_EMAIL} with the subject OpenFit data deletion request. OpenFit
-          stores manual gym data locally on your device, while historical coach messages and any connected
-          Strava or Garmin credential are stored in the account-specific server agent. Delete
-          local gym entries or clear app/site data, disconnect each fitness provider, and identify
-          the OpenFit account used with OpenFit so support can locate the correct server record.
-        </LegalParagraph>
-        <LegalParagraph>
-          If in-app provider disconnect is unavailable, include that in the request. For an activated
-          Strava integration, support must permanently delete Strava-related personal data after a
-          user request, revocation, or Strava account deletion within 30 days unless a longer period
-          is legally required, and provide written confirmation when deletion is complete.
+          Open Account and choose Delete account to remove your account and everything stored on the server. Workouts and imported files
+          are only on your device: delete them in History, or clear app or site data. If you cannot sign in, email{' '}
+          {OPENFIT_CONTACT_EMAIL} from the account email with the subject OpenFit data deletion request.
         </LegalParagraph>
       </LegalSection>
     </LegalPage>

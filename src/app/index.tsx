@@ -63,10 +63,11 @@ export default function HomeScreen() {
   const [cardEditorOpen, setCardEditorOpen] = useState(false);
   const [ringEditorSlot, setRingEditorSlot] = useState<number | null>(null);
   const [showDebug, setShowDebug] = useState(false);
-  const [restoring, setRestoring] = useState(Platform.OS !== 'web');
+  const [restoring, setRestoring] = useState(true);
   const generation = useRef(0);
   const prefsRef = useRef(prefs);
   useEffect(() => { prefsRef.current = prefs; }, [prefs]);
+  const shownFor = useRef<string | null | undefined>(undefined);
   const ownerRef = useRef(userId);
   useEffect(() => { ownerRef.current = userId; }, [userId]);
   const neededIds = useMemo(() => [...new Set([...prefs.rings, ...prefs.cards,
@@ -77,14 +78,20 @@ export default function HomeScreen() {
     let active = true;
     ++generation.current;
     bindSnapshotAccount(userId ?? null);
-    setSnapshot(null);
-    setConnected(false);
-    setHasWearables(false);
+    // Coming back to this tab keeps what is on screen. Only another account starts empty.
+    if (shownFor.current !== userId) {
+      shownFor.current = userId;
+      setSnapshot(null);
+      setConnected(false);
+      setHasWearables(false);
+      setRestoring(true);
+    }
     const load = async () => {
       if (userId) await bindWearableAccount(userId);
       const [stored, enabled, wearables] = await Promise.all([loadDashboardPrefs(), isHealthEnabled(), hasWearableRecords()]);
       if (!active) return;
       setPrefs(stored); setConnected(enabled); setHasWearables(wearables); setRestoring(false);
+      setReload(count => count + 1);
       if (!userId || !await autoSync() || !active) return;
       setHasWearables(await hasWearableRecords());
       setReload(count => count + 1);

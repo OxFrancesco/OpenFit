@@ -1,25 +1,39 @@
 # OpenFit health agent
 
-The Cloudflare worker handles coach conversations and optional fitness connections in per-account Durable Objects. Expo server routes verify Clerk sessions and call the worker with a server-only bearer token. Google Health cloud access is retired.
+This Cloudflare worker connects wearable accounts. Each OpenFit account has its own Durable Object, which holds encrypted provider credentials and turns provider answers into the shared records in `shared/wearables.ts`. Health records pass through and are not stored. Expo server routes verify the Clerk session and call the worker with a server-only bearer token.
 
-The worker uses `TOKEN_ENCRYPTION_KEY` for encrypted messages and fitness credentials. Configure `HEALTH_AGENT_CLERK_API_TOKEN` on both the worker and Expo Hosting. Never place either value in the mobile app. Keep the personal Cloudflare account pinned in `wrangler.jsonc`.
+## Set up
+
+Secrets, with `bunx wrangler secret put <NAME>`:
+
+- `TOKEN_ENCRYPTION_KEY` encrypts stored credentials. Changing it makes every connection unreadable.
+- `HEALTH_AGENT_CLERK_API_TOKEN` must equal the value on the app server.
+- `OURA_CLIENT_SECRET`, `WHOOP_CLIENT_SECRET`, `WITHINGS_CLIENT_SECRET`, `POLAR_CLIENT_SECRET`, `WAHOO_CLIENT_SECRET` for the providers you use.
+
+Client ids and flags are `vars` in `wrangler.jsonc`. A provider without both id and secret is reported as not configured. The Cloudflare account is pinned there; change it for your own deployment.
 
 ```sh
 bun install
-bun run check
-bun run test
+bun run check        # types
+bun run test         # provider modules, with sample answers
+bun run test:agent   # the whole worker in the local Cloudflare runtime
 bun run deploy
 ```
 
-Agent endpoints use `/agents/fitty-health-agent/{accountStorageId}` and require the server bearer token. Existing Google-linked accounts preserve their old storage identifier; email-only accounts use the Clerk user ID.
+Deploy the worker before the app server.
 
-- `GET /status` reports account availability, not device permissions.
-- `POST /ask` accepts a question and an optional bounded `deviceHealth` summary. Without that summary the worker does not obtain new health data.
-- `GET /messages` and `DELETE /messages` manage encrypted conversations.
-- Previous Google connection, snapshot and data-point endpoints return 410.
-- Fitness connection endpoints retain the provider approval flags in Wrangler configuration. Both Strava flags must be true before activation; Garmin needs partner approval and confirmed endpoint settings.
+## Endpoints
 
-The coach does not receive fitness credentials or provider data. Conversation messages expire after 90 days. Legacy Google credentials are discarded when an existing agent starts. See [migration checks](../../docs/device-health-migration.md).
+All are under `/agents/fitty-health-agent/{accountStorageId}` and need the bearer token.
+
+- `GET /status` reports that the account storage works.
+- `POST /fitness/sync/{provider}` with `{ start, end }` returns `{ provider, records, warnings }` for at most 31 days. `warnings` names data the provider refused.
+- `POST /fitness/key/{provider}` with `{ key }` stores a personal key after checking it.
+- `POST /usage/{name}` counts a daily allowance.
+- `DELETE /account` ends provider access, erases everything stored for the account and returns `{ notRevoked }`.
+- `POST /ask` and the former Google endpoints return 410. Old coach messages are deleted after 90 days, when the account's storage next wakes.
+
+Strava stays off unless both Strava flags are true. Garmin Connect needs partner approval and confirmed endpoints.
 
 Fitness OAuth request and response shapes:
 
@@ -46,4 +60,4 @@ DELETE /fitness/connections/{provider}?forceLocal=true
   -> erases only the encrypted local credential after the user has revoked OpenFit at the provider
 ```
 
-The caller may forward Strava's callback `scope` parameter to `/complete`, but `/complete` only creates an encrypted pending record. The authenticated app must prove the client-held verifier at `/finalize` before the worker exchanges the provider code and stores credentials. The token response remains authoritative and Strava requires only the minimal `read` scope. Garmin uses server-generated S256 PKCE and partner-confirmed endpoints, then resolves the immutable Garmin user ID and granted permissions before saving the connection. Normal disconnect revokes the provider registration before local deletion. Forced local deletion is an authenticated fallback for a user who already revoked OpenFit directly at the provider.
+The caller may forward Strava's callback `scope` parameter to `/complete`, but `/complete` only creates an encrypted pending record. The authenticated app must prove the client-held verifier at `/finalize` before the worker exchanges the provider code and stores credentials. The token response remains authoritative and Strava requires only the minimal `read` scope. Oura, WHOOP, Withings, Polar and Wahoo use the same flow through `src/providers`. Garmin uses server-generated S256 PKCE and partner-confirmed endpoints, then resolves the immutable Garmin user ID and granted permissions before saving the connection. Normal disconnect revokes the provider registration before local deletion. Forced local deletion is an authenticated fallback for a user who already revoked OpenFit directly at the provider.

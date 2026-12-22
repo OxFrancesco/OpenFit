@@ -13,19 +13,24 @@ export function SleepCard({ sessions }: { sessions: SleepSummary[] }) {
         value: <ThemedText type="metric">{formatSleepDuration(session)}</ThemedText>,
         detail: [
           session.kind === 'nap' ? 'Nap' : 'Night',
-          session.endTime ? formatDateTime(session.endTime) : null,
+          session.endTime ? formatDate(session.endTime) : null,
           session.deepMinutes ? `${formatMinutes(session.deepMinutes)} deep` : null,
           session.remMinutes ? `${formatMinutes(session.remMinutes)} REM` : null,
-          ...(session.sources ?? []),
         ].filter(Boolean).join(' · '),
       }))
     : [{ id: 'empty', value: <ThemedText type="metric">--</ThemedText> }];
+  const sources = [...new Set(sessions.flatMap((session) => session.sources ?? []))];
   return (
     <View style={[styles.card, { backgroundColor: theme.card }]}>
       <ThemedText type="caption" style={{ color: theme.textSecondary }}>
         Sleep
       </ThemedText>
       <CardPager key={pages.map((page) => page.id).join(',')} pages={pages} label="sleep session" />
+      {sources.length ? (
+        <ThemedText type="caption" style={{ color: theme.textSecondary }} numberOfLines={1} accessibilityLabel={`From ${sources.join(' and ')}`}>
+          {sources.join(', ')}
+        </ThemedText>
+      ) : null}
     </View>
   );
 }
@@ -45,18 +50,16 @@ function formatMinutes(value: number) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-function formatDateTime(value: string) {
+function formatDate(value: string) {
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) {
     return value;
   }
 
-  return date.toLocaleString(undefined, {
+  return date.toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
   });
 }
 

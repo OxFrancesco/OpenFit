@@ -8,7 +8,7 @@ import {
 
 export default function TermsScreen() {
   return (
-    <LegalPage title="OpenFit Terms of Service" updated="September 10, 2026">
+    <LegalPage title="OpenFit Terms of Service" updated="December 22, 2026">
       <LegalSection title="Provider">
         <LegalParagraph>
           OpenFit is provided by {OPENFIT_PROVIDER}. Contact {OPENFIT_CONTACT_EMAIL} with support
@@ -19,9 +19,9 @@ export default function TermsScreen() {
       <LegalSection title="Use of OpenFit">
         <LegalParagraph>
           OpenFit is a personal wellness utility that helps you read device health data from Apple Health on iPhone or Health Connect on Android. It also provides an offline exercise
-          library and a device-local manual workout log. An approved hosted deployment may also let
-          you establish a connection-only link to your own Strava or Garmin account. You are
-          responsible for the Google, Apple, Strava, Garmin, and device accounts you use with
+          library and a device-local manual workout log. You can also
+          import workout files, use Bluetooth heart-rate sensors, and connect your own wearable accounts where the server supports
+          them. You are responsible for the Google, Apple, wearable, and device accounts you use with
           OpenFit and for the accuracy of entries you create.
         </LegalParagraph>
       </LegalSection>
@@ -37,22 +37,23 @@ export default function TermsScreen() {
         <LegalParagraph>
           OpenFit accesses Health Connect and Apple Health data only after you grant permission. You
           can revoke access in Health Connect, Apple Health settings, or device settings.
-          Strava and Garmin also require their own authorization. When a connection is available,
-          you can withdraw it using Disconnect in Fitness or through the provider account.
+          Wearable accounts require their own authorization. You can withdraw it using Disconnect in Wearables and apps or through the
+          provider account.
         </LegalParagraph>
       </LegalSection>
 
       <LegalSection title="Third-Party Fitness Connections">
         <LegalParagraph>
-          The Strava and Garmin implementation currently establishes and revokes connections only;
-          it does not import or sync provider activity records. Availability does not mean that a
+          Connections to Oura, WHOOP, Withings, Polar, Wahoo and Garmin read your own data for your personal use. Strava, when
+          available, is a connection only and imports nothing. The Garmin personal key is for your own data and non-commercial use.
+          Availability does not mean that a
           provider endorses, sponsors, or is affiliated with OpenFit. Provider services are governed
           by their own terms, privacy notices, availability, account requirements, and approvals.
         </LegalParagraph>
         <LegalParagraph>
           Strava API materials and data must not be used with AI exports or any
           AI system, or combined with device health, Garmin, manual workout data, or other
-          customer data. Strava and Garmin credentials remain encrypted in the per-user server agent
+          customer data. Provider credentials remain encrypted in the per-user server agent
           and are not returned to the app.
         </LegalParagraph>
         <LegalParagraph>
