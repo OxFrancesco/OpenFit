@@ -3,6 +3,7 @@ import { Button, List } from 'react-native-paper';
 import { Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { BackupSettings } from '@/components/backup-settings';
 import { HealthExportSettings } from '@/components/health-export-settings';
 import { ThemedText } from '@/components/themed-text';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -81,6 +82,7 @@ export default function SettingsScreen() {
             {message && <ThemedText type="small" accessibilityRole="alert">{message}</ThemedText>}
           </View>}
 
+          <BackupSettings />
           <HealthExportSettings />
           {Platform.OS !== 'web' && <Button mode="outlined" onPress={() => router.push('/permissions')}>Notifications and widget permissions</Button>}
 

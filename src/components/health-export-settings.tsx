@@ -9,7 +9,7 @@ import { buildHealthMarkdown, HEALTH_AI_PROMPT } from '@/lib/health-export';
 import { fetchHealthSnapshot, healthSourceName, hasHealthData } from '@/lib/health-source';
 import { getMetricDef, getDefaultGoal, METRIC_CATALOG } from '@/lib/metric-catalog';
 import { supportsHealthMetric } from '@/lib/supported-health-metrics';
-import { shareMarkdown } from '@/lib/share-markdown';
+import { shareTextFile } from '@/lib/share-text-file';
 import type { HealthSnapshot } from '@/lib/health-data';
 
 export function HealthExportSettings() {
@@ -38,7 +38,7 @@ export function HealthExportSettings() {
         }),
         workouts: logs.map(log => ({ ...log, exerciseName: names.get(log.exerciseId) ?? log.exerciseId })),
       });
-      await shareMarkdown(markdown, `openfit-${createdAt.replace(/[:.]/g, '-')}.md`);
+      await shareTextFile(markdown, `openfit-${createdAt.replace(/[:.]/g, '-')}.md`, 'markdown');
       if (!snapshot) setMessage(Platform.OS === 'web' ? 'Device health is unavailable on web. The file includes local gym logs and goals.' : 'No health source is connected. The file includes local gym logs and goals.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Export failed. Please try again.');

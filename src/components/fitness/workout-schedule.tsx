@@ -1,17 +1,18 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
-import { router, useLocalSearchParams, type Href } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams, useNavigation, type Href } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Chip, Dialog, HelperText, List, Portal, Searchbar, TextInput } from 'react-native-paper';
+import { ExerciseEditor } from '@/components/fitness/exercise-editor';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { fetchApiJson } from '@/lib/api-base';
 import { clerkAuthHeaders } from '@/lib/clerk-session';
-import { EXERCISE_CATALOG, getCatalogExercise } from '@/lib/exercise-catalog';
+import { allExercises, getCatalogExercise } from '@/lib/exercise-catalog';
 import { searchExercises, type Exercise } from '@/lib/fitness-domain';
-import { latestScheduleActivity } from '@/lib/fitness-store';
+import { latestScheduleActivity, loadCustomExercises } from '@/lib/fitness-store';
 import { pickPlanDay, scheduleEntryKeys } from '@/lib/training-plan';
 import { syncTrainingWidgets } from '@/lib/training-widget-sync';
 import { MAX_SCHEDULE_BYTES, scheduleDays, scheduleEntryKind, scheduleEntryLogParams, scheduleInputSchema, workoutScheduleSchema, type MatchedScheduleEntry, type ScheduleInput, type WorkoutSchedule } from '@/lib/workout-schedule';
@@ -50,9 +51,12 @@ export function WorkoutScheduleScreen() {
   const [editing, setEditing] = useState(false);
   const [newDay, setNewDay] = useState('');
   const [removing, setRemoving] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const navigation = useNavigation();
   useEffect(() => {
     let active = true;
     const load = async () => {
+      await loadCustomExercises();
       if (params.create) return;
       const [items, activeId] = await Promise.all([loadScheduleLibrary(), loadActiveScheduleId()]);
       const existing = params.id ? items.find(item => item.id === params.id) : items.find(item => item.id === activeId) ?? items[0];
@@ -65,6 +69,23 @@ export function WorkoutScheduleScreen() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [params.id, params.create, params.day]);
+  // Typed changes are saved when the screen closes or the app goes to the background, not only by Done editing.
+  const draft = useRef({ id, isNew, schedule, unsaved });
+  useEffect(() => { draft.current = { id, isNew, schedule, unsaved }; }, [id, isNew, schedule, unsaved]);
+  useEffect(() => {
+    const keep = async () => {
+      const { schedule: next, unsaved: changed, id: key, isNew: created } = draft.current;
+      if (!changed || !next?.entries.length || !next.title.trim()) return;
+      draft.current = { ...draft.current, unsaved: false };
+      await saveScheduleTemplate(key, { ...next, title: next.title.trim() });
+      if (created) await saveActiveScheduleId(key);
+      syncWidgets();
+    };
+    const save = () => { void keep().catch(() => { draft.current = { ...draft.current, unsaved: true }; }); };
+    const leave = navigation.addListener('beforeRemove', save);
+    const background = AppState.addEventListener('change', state => { if (state !== 'active') save(); });
+    return () => { leave(); background.remove(); };
+  }, [navigation]);
   const busy = operation !== 'idle' || loading;
   const days = schedule ? scheduleDays(schedule) : [];
   const selectedDay = day || days[0] || 'Workout A';
@@ -195,12 +216,14 @@ export function WorkoutScheduleScreen() {
         </> : null}
       </>}
     </ScrollView>
+    {creating ? <ExerciseEditor initialName={query.trim()} onClose={() => setCreating(false)} onSaved={exercise => { setCreating(false); void select(exercise); }} /> : null}
     <Portal>
-      <Dialog visible={choice !== null} onDismiss={() => setChoice(null)}>
+      <Dialog visible={choice !== null && !creating} onDismiss={() => setChoice(null)}>
         <Dialog.Title>{choice?.kind === 'add' ? 'Add exercise' : 'Choose exercise'}</Dialog.Title>
         <Dialog.Content><Searchbar placeholder="Find an exercise" value={query} onChangeText={setQuery} /></Dialog.Content>
         <Dialog.ScrollArea style={{ maxHeight: 360 }}><ScrollView keyboardShouldPersistTaps="handled">
-          {searchExercises(EXERCISE_CATALOG, query).slice(0, 30).map(exercise => <List.Item key={exercise.id} title={exercise.name} description={exercise.equipment} onPress={() => void select(exercise)} />)}
+          {searchExercises(allExercises(), query).slice(0, 30).map(exercise => <List.Item key={exercise.id} title={exercise.name} description={exercise.equipment} onPress={() => void select(exercise)} />)}
+          <List.Item title={query.trim() ? `Add “${query.trim()}” as your own` : 'Add your own exercise'} left={props => <List.Icon {...props} icon="plus" />} onPress={() => setCreating(true)} />
         </ScrollView></Dialog.ScrollArea>
         <Dialog.Actions><Button onPress={() => setChoice(null)}>Cancel</Button></Dialog.Actions>
       </Dialog>

@@ -34,6 +34,14 @@ export function dateFromKey(key: string) {
   return new Date(`${key}T12:00:00`);
 }
 
+/** The same time of day on another date, but never in the future. */
+export function moveToDay(instant: string | Date, key: string, now = new Date()) {
+  const [year, month, date] = key.split('-').map(Number);
+  const moved = new Date(instant);
+  moved.setFullYear(year, month - 1, date);
+  return new Date(Math.min(moved.getTime(), now.getTime())).toISOString();
+}
+
 export function activeDayKeys(performedAt: readonly string[]) {
   return new Set(performedAt.map((value) => dayKey(new Date(value))));
 }

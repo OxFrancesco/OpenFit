@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Button,
   HelperText,
+  IconButton,
   SegmentedButtons,
   TextInput,
 } from 'react-native-paper';
@@ -31,10 +32,13 @@ import {
   listWorkoutLogsForExercise,
   saveWorkoutLog,
 } from '@/lib/fitness-store';
+import { addDays, dateFromKey, dayKey, moveToDay } from '@/lib/training-stats';
 import { syncTrainingWidgets } from '@/lib/training-widget-sync';
 
 type LogParams = {
   exerciseId?: string | string[];
+  /** Day to log for, as `YYYY-MM-DD`. Today when absent. */
+  date?: string | string[];
   logId?: string | string[];
   scheduleId?: string | string[];
   scheduleDay?: string | string[];
@@ -97,6 +101,12 @@ export function WorkoutLogForm() {
     plannedUnitParam === 'kg' || plannedUnitParam === 'lb' ? plannedUnitParam : undefined;
   const fromPlan = Boolean(plannedSets || plannedReps || plannedWeightKg !== undefined);
 
+  const requestedDay = firstParam(params.date);
+  const [day, setDay] = useState(() => {
+    const today = dayKey(new Date());
+    return requestedDay && /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && requestedDay < today ? requestedDay : today;
+  });
+
   const [exercise, setExercise] = useState<Exercise | null>(null);
   const [exerciseLogs, setExerciseLogs] = useState<WorkoutLog[]>([]);
   const [original, setOriginal] = useState<WorkoutLog | null>(null);
@@ -143,6 +153,7 @@ export function WorkoutLogForm() {
           setUnit(editing.enteredUnit);
           setWeight(displayInputNumber(fromKilograms(editing.weightKg, editing.enteredUnit)));
           setNotes(editing.notes);
+          setDay(dayKey(new Date(editing.performedAt)));
         } else {
           const previous = matchingLogs[0];
           const nextUnit = plannedUnit ?? previous?.enteredUnit ?? 'kg';
@@ -220,7 +231,10 @@ export function WorkoutLogForm() {
         ...input,
         id: original?.id,
         exerciseId: exercise.id,
-        performedAt: original?.performedAt ?? new Date().toISOString(),
+        performedAt:
+          original && dayKey(new Date(original.performedAt)) === day
+            ? original.performedAt
+            : moveToDay(original?.performedAt ?? new Date(), day),
         schedule: link,
       });
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
@@ -365,6 +379,7 @@ export function WorkoutLogForm() {
                   style={{ width: 144 }}
                 />
               </View>
+              <DayStepper day={day} onChange={setDay} />
               <TextInput
                 mode="outlined"
                 label="Notes, optional"
@@ -420,7 +435,32 @@ export function WorkoutLogForm() {
     </KeyboardAvoidingView>
   );
 }
+
+function DayStepper({ day, onChange }: { day: string; onChange: (day: string) => void }) {
+  const theme = useTheme();
+  const today = dayKey(new Date());
+  const label =
+    day === today
+      ? 'Today'
+      : day === dayKey(addDays(new Date(), -1))
+        ? 'Yesterday'
+        : dateFromKey(day).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const step = (days: number) => onChange(dayKey(addDays(dateFromKey(day), days)));
+  return (
+    <View style={[styles.day, { backgroundColor: theme.surfaceContainer }]}>
+      <IconButton icon="chevron-left" accessibilityLabel="Previous day" onPress={() => step(-1)} style={styles.dayButton} />
+      <ThemedText accessibilityLiveRegion="polite" style={styles.dayLabel}>
+        {label}
+      </ThemedText>
+      <IconButton icon="chevron-right" accessibilityLabel="Next day" disabled={day >= today} onPress={() => step(1)} style={styles.dayButton} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  day: { flexDirection: 'row', alignItems: 'center', borderRadius: 16 },
+  dayButton: { width: 48, height: 48, margin: 0 },
+  dayLabel: { flex: 1, textAlign: 'center' },
   scrollContent: { padding: 24, alignItems: 'center' },
   container: { width: '100%', maxWidth: 640, gap: 24 },
   headerBlock: { gap: 12 },

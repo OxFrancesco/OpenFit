@@ -1,5 +1,5 @@
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Appbar, Chip, Searchbar, SegmentedButtons } from 'react-native-paper';
+import { Appbar, Button, Chip, IconButton, Searchbar, SegmentedButtons } from 'react-native-paper';
 import {
   router,
   useFocusEffect,
@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 
+import { ExerciseEditor } from '@/components/fitness/exercise-editor';
 import { ScheduleLibrary } from '@/components/fitness/schedule-library';
 import { TodayPlanSection } from '@/components/fitness/today-plan-section';
 import { TrainingHistory } from '@/components/fitness/training-history';
@@ -20,6 +21,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { EXERCISE_MUSCLES } from '@/lib/exercise-catalog';
 import { formatWeight, personalBestKg, type Exercise, type WorkoutLog } from '@/lib/fitness-domain';
 import { listWorkoutLogs, searchExerciseCatalog } from '@/lib/fitness-store';
+import { dateFromKey } from '@/lib/training-stats';
 
 type FitnessSection = 'today' | 'history' | 'plans' | 'exercises';
 
@@ -87,13 +89,13 @@ export function FitnessScreen() {
           <TrainingHistory onBrowse={() => showSection('exercises')} initialDate={date} />
         ) : null}
         {section === 'plans' ? <ScheduleLibrary /> : null}
-        {section === 'exercises' ? <ExercisesSection /> : null}
+        {section === 'exercises' ? <ExercisesSection date={date} /> : null}
       </View>
     </ScrollView>
   );
 }
 
-function ExercisesSection() {
+function ExercisesSection({ date }: { date?: string }) {
   const theme = useTheme();
   const [query, setQuery] = useState('');
   const [muscle, setMuscle] = useState<string | null>(null);
@@ -101,6 +103,8 @@ function ExercisesSection() {
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{ exercise?: Exercise } | null>(null);
+  const [version, setVersion] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
@@ -139,7 +143,7 @@ function ExercisesSection() {
     return () => {
       active = false;
     };
-  }, [muscle, query]);
+  }, [muscle, query, version]);
 
   const logsByExercise = useMemo(() => {
     const map = new Map<string, WorkoutLog[]>();
@@ -163,6 +167,11 @@ function ExercisesSection() {
         </View>
       ) : null}
 
+      {date ? (
+        <Chip icon="calendar" onClose={() => router.setParams({ date: undefined })} closeIconAccessibilityLabel="Log for today instead">
+          Adding to {dateFromKey(date).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
+        </Chip>
+      ) : null}
       <Searchbar
         accessibilityLabel="Search exercises"
         placeholder="Search exercises"
@@ -196,6 +205,8 @@ function ExercisesSection() {
               exercise={exercise}
               logs={logsByExercise.get(exercise.id) ?? []}
               index={index}
+              date={date}
+              onEdit={exercise.custom ? () => setEditor({ exercise }) : undefined}
             />
           ))}
         </View>
@@ -204,9 +215,28 @@ function ExercisesSection() {
           icon="magnifyingglass"
           glyph="⌕"
           title="No exercise found"
-          detail="Try another name, muscle, or clear the current filter."
+          detail="Clear the filter, or add it as your own exercise."
         />
       )}
+      <Button mode="outlined" icon="plus" onPress={() => setEditor({})}>
+        {query.trim() && !exercises.length ? `Add “${query.trim()}”` : 'Add your own exercise'}
+      </Button>
+      {editor ? (
+        <ExerciseEditor
+          exercise={editor.exercise}
+          initialName={query.trim()}
+          onClose={() => setEditor(null)}
+          onSaved={() => {
+            setEditor(null);
+            setMuscle(null);
+            setVersion((value) => value + 1);
+          }}
+          onDeleted={() => {
+            setEditor(null);
+            setVersion((value) => value + 1);
+          }}
+        />
+      ) : null}
     </Animated.View>
   );
 }
@@ -238,18 +268,22 @@ function ExerciseRow({
   exercise,
   logs,
   index,
+  date,
+  onEdit,
 }: {
   exercise: Exercise;
   logs: readonly WorkoutLog[];
   index: number;
+  date?: string;
+  onEdit?: () => void;
 }) {
   const theme = useTheme();
   const recent = logs[0];
   const best = personalBestKg(logs, exercise.id);
-  const href = { pathname: '/log-workout', params: { exerciseId: exercise.id } } as Href;
+  const href = { pathname: '/log-workout', params: { exerciseId: exercise.id, ...(date ? { date } : null) } } as Href;
 
   return (
-    <Animated.View entering={FadeInDown.delay(Math.min(index, 8) * 24).duration(260)}>
+    <Animated.View entering={FadeInDown.delay(Math.min(index, 8) * 24).duration(260)} style={styles.exerciseLine}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Log ${exercise.name}`}
@@ -257,6 +291,7 @@ function ExerciseRow({
         onPress={() => router.push(href)}
         style={({ pressed }) => [
           styles.exerciseRow,
+          styles.flex,
           { borderRadius: index === 0 ? 24 : 8 },
           { backgroundColor: theme.card, borderColor: theme.separator },
           pressed && styles.pressed,
@@ -284,6 +319,7 @@ function ExerciseRow({
         </View>
         <MetricIcon icon="chevron.right" glyph="›" size={18} color={theme.textSecondary} />
       </Pressable>
+      {onEdit ? <IconButton icon="pencil-outline" accessibilityLabel={`Edit ${exercise.name}`} onPress={onEdit} /> : null}
     </Animated.View>
   );
 }
@@ -319,6 +355,7 @@ function EmptyState({
 const RADIUS = 16;
 
 const styles = StyleSheet.create({
+  exerciseLine: { flexDirection: 'row', alignItems: 'center' },
   scrollContent: {
     alignItems: 'center',
     paddingHorizontal: Spacing.three,

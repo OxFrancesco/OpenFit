@@ -338,6 +338,17 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
                 />
               </View>
 
+              {selectedDate !== today ? (
+                <Button
+                  mode="text"
+                  compact
+                  icon="plus"
+                  contentStyle={styles.textButton}
+                  onPress={() => router.setParams({ section: 'exercises', date: selectedDate })}
+                >
+                  Add to this day
+                </Button>
+              ) : null}
               <LayoutAnimationConfig key={selectedDate} skipExiting>
                 <Animated.View entering={reduced ? undefined : fadeIn(140)} style={styles.dayRows}>
                   {summary?.logs.map((log) => (

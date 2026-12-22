@@ -7,10 +7,15 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import {
   ActivityIndicator,
   Button,
+  Dialog,
   HelperText,
+  Portal,
   SegmentedButtons,
   TextInput,
 } from 'react-native-paper';
+import { fetchApiJson } from '@/lib/api-base';
+import { clerkAuthHeaders } from '@/lib/clerk-session';
+import { sourceName } from '../../shared/wearable-providers';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -28,6 +33,8 @@ export default function AccountScreen() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [deleted, setDeleted] = useState<string | null>(null);
 
   async function loginWithGoogle() {
     setBusy(true);
@@ -106,6 +113,31 @@ export default function AccountScreen() {
     }
   }
 
+  async function deleteAccount() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { notRevoked } = await fetchApiJson<{ notRevoked: string[] }>('/api/account', {
+        method: 'DELETE',
+        headers: await clerkAuthHeaders(false),
+      });
+      setConfirming(false);
+      setDeleted(
+        notRevoked.length
+          ? `Your account is deleted. ${notRevoked.map(sourceName).join(' and ')} did not confirm that access ended. Remove OpenFit in that account's settings too.`
+          : 'Your account is deleted. Workouts on this device stay until you clear the app data.'
+      );
+      // The account no longer exists, so a failing sign-out call must not look like a failed deletion.
+      await clearHealthSession().catch(() => undefined);
+      await signOut().catch(() => undefined);
+    } catch (cause) {
+      setConfirming(false);
+      setError(cause instanceof Error ? cause.message : 'Could not delete the account. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: theme.background }}
@@ -117,6 +149,9 @@ export default function AccountScreen() {
         contentContainerStyle={{ padding: 24, flexGrow: 1 }}
       >
         <View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: 20 }}>
+          {deleted ? (
+            <ThemedText accessibilityRole="alert">{deleted}</ThemedText>
+          ) : null}
           {!isLoaded ? (
             <ActivityIndicator />
           ) : isSignedIn ? (
@@ -153,6 +188,9 @@ export default function AccountScreen() {
                 contentStyle={{ minHeight: 48 }}
               >
                 Sign out
+              </Button>
+              <Button textColor={theme.error} disabled={busy} onPress={() => setConfirming(true)}>
+                Delete account
               </Button>
             </>
           ) : (
@@ -253,6 +291,26 @@ export default function AccountScreen() {
           ) : null}
         </View>
       </ScrollView>
+      <Portal>
+        <Dialog visible={confirming} onDismiss={busy ? undefined : () => setConfirming(false)}>
+          <Dialog.Title>Delete your account?</Dialog.Title>
+          <Dialog.Content style={{ gap: 12 }}>
+            <ThemedText>
+              This deletes your OpenFit account, ends access to connected wearables and removes everything stored on the server. It
+              cannot be undone.
+            </ThemedText>
+            <ThemedText>Workouts and plans saved on this device stay here.</ThemedText>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button disabled={busy} onPress={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button textColor={theme.error} loading={busy} disabled={busy} onPress={() => void deleteAccount()}>
+              Delete account
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </KeyboardAvoidingView>
   );
 }
