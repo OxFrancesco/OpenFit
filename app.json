@@ -564,7 +564,8 @@
       "react-native-health-connect",
       "./plugins/with-health-rationale",
       "./plugins/with-app-shortcuts",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
