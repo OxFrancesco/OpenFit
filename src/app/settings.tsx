@@ -1,9 +1,8 @@
 import { useUser, useAuth } from '@clerk/expo';
 import { Button, List } from 'react-native-paper';
-import { Stack, useRouter, type Href } from 'expo-router';
-import { useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import { Stack, useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { HealthExportSettings } from '@/components/health-export-settings';
 import { ThemedText } from '@/components/themed-text';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -11,7 +10,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { loadDashboardPrefs } from '@/lib/dashboard-prefs';
 import { clearSnapshotCache, setCachedSnapshot } from '@/lib/health-cache';
 import { connectDeviceHealth, fetchHealthSnapshot, healthSourceName, openHealthSettings } from '@/lib/health-source';
-import { clearHealthSession } from '@/lib/clear-health-session';
+import { disconnectPhoneHealth } from '@/lib/clear-health-session';
 import { buildWidgetData, getWidgetMetricIds } from '@/lib/widget-data';
 import { syncWidgets } from '@/lib/widget-sync';
 
@@ -37,7 +36,7 @@ export default function SettingsScreen() {
   }
   async function disconnect() {
     setBusy(true);
-    try { await clearHealthSession(); setMessage('Device health disconnected from OpenFit. You can also revoke permissions in your health app.'); }
+    try { await disconnectPhoneHealth(); setMessage('Device health disconnected from OpenFit. You can also revoke permissions in your health app.'); }
     catch (cause) { setMessage(String(cause)); }
     finally { setBusy(false); }
   }
@@ -85,37 +84,26 @@ export default function SettingsScreen() {
           <HealthExportSettings />
           {Platform.OS !== 'web' && <Button mode="outlined" onPress={() => router.push('/permissions')}>Notifications and widget permissions</Button>}
 
-          {__DEV__ && (
-            <Section index={Platform.OS === 'ios' ? 4 : 3}>
-              <SectionHeader
-                title="Experimental"
-                trailing={
-                  <TextButton
-                    label="Open"
-                    color={theme.text}
-                    onPress={() => router.push('/fitbit-ble' as Href)}
-                  />
-                }
-              />
-              <Pressable
+          <View style={{ borderRadius: 28, overflow: 'hidden', backgroundColor: theme.surfaceContainer }}>
+            <List.Item
+              accessibilityRole="button"
+              title="Wearables and apps"
+              description="Connect accounts, import workout files"
+              left={(props) => <List.Icon {...props} icon="watch" />}
+              right={(props) => <List.Icon {...props} icon="chevron-right" />}
+              onPress={() => router.push('/connections')}
+            />
+            {Platform.OS !== 'web' ? (
+              <List.Item
                 accessibilityRole="button"
-                accessibilityLabel="Open Fitbit Bluetooth lab"
-                onPress={() => router.push('/fitbit-ble' as Href)}
-                style={({ pressed }) => [
-                  styles.bluetoothCard,
-                  { backgroundColor: theme.card },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View style={styles.bluetoothCopy}>
-                  <ThemedText type="smallBold">Fitbit Bluetooth</ThemedText>
-                  <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                    Inspect Aria Air devices connected to this phone.
-                  </ThemedText>
-                </View>
-              </Pressable>
-            </Section>
-          )}
+                title="Live heart rate"
+                description="Chest straps, armbands and watches that broadcast"
+                left={(props) => <List.Icon {...props} icon="heart-pulse" />}
+                right={(props) => <List.Icon {...props} icon="chevron-right" />}
+                onPress={() => router.push('/heart-rate')}
+              />
+            ) : null}
+          </View>
 
           <View
             style={{
@@ -159,46 +147,6 @@ export default function SettingsScreen() {
   );
 }
 
-function Section({ index, children }: { index: number; children: ReactNode }) {
-  return (
-    <Animated.View
-      entering={FadeInDown.duration(450).delay(index * 70)}
-      style={{ gap: Spacing.three }}
-    >
-      {children}
-    </Animated.View>
-  );
-}
-
-function SectionHeader({ title, trailing }: { title: string; trailing?: ReactNode }) {
-  return (
-    <View style={styles.sectionHeader}>
-      <ThemedText type="subtitle">{title}</ThemedText>
-      {trailing}
-    </View>
-  );
-}
-
-function TextButton({
-  label,
-  onPress,
-  disabled,
-  color,
-}: {
-  label: string;
-  onPress?: () => void;
-  disabled?: boolean;
-  color: string;
-}) {
-  return (
-    <Button mode="text" textColor={color} disabled={disabled} onPress={onPress}>
-      {label}
-    </Button>
-  );
-}
-
-const RADIUS = 12;
-
 const styles = StyleSheet.create({
   scrollContent: {
     alignItems: 'center',
@@ -210,86 +158,5 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
     gap: Spacing.four,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: Spacing.three,
-  },
-  accountCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.three,
-    borderRadius: RADIUS,
-    borderCurve: 'continuous',
-    padding: Spacing.three,
-  },
-  accountCopy: {
-    minWidth: 0,
-    flex: 1,
-    gap: Spacing.half,
-  },
-  widgetsCard: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two,
-    borderRadius: RADIUS,
-    borderCurve: 'continuous',
-    padding: Spacing.three,
-  },
-  widgetMetricPill: {
-    minWidth: 0,
-    flexGrow: 1,
-    flexBasis: '30%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    borderRadius: 8,
-    borderCurve: 'continuous',
-    paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.two,
-  },
-  widgetMetricText: {
-    minWidth: 0,
-    flex: 1,
-    gap: Spacing.half,
-  },
-  appleHealthCard: {
-    gap: Spacing.three,
-    borderRadius: RADIUS,
-    borderCurve: 'continuous',
-    padding: Spacing.three,
-  },
-  appleHealthCopy: {
-    gap: Spacing.half,
-  },
-  bluetoothCard: {
-    borderRadius: RADIUS,
-    borderCurve: 'continuous',
-    padding: Spacing.three,
-  },
-  bluetoothCopy: {
-    gap: Spacing.half,
-  },
-  segments: {
-    flexDirection: 'row',
-    borderRadius: 24,
-    borderCurve: 'continuous',
-    padding: 2,
-  },
-  segment: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: Spacing.one + Spacing.half,
-    borderRadius: 20,
-    borderCurve: 'continuous',
-  },
-  disabled: {
-    opacity: 0.4,
-  },
-  pressed: {
-    opacity: 0.7,
   },
 });

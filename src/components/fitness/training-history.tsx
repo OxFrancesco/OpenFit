@@ -12,7 +12,7 @@ import Animated, {
   useReducedMotion,
 } from 'react-native-reanimated';
 
-import { DeviceWorkouts } from '@/components/fitness/device-workouts';
+import { ActivityRow } from '@/components/fitness/device-workouts';
 import { LiftSparkline } from '@/components/fitness/lift-sparkline';
 import { TrainingHeatmap } from '@/components/fitness/training-heatmap';
 import { Skeleton } from '@/components/loading';
@@ -50,12 +50,18 @@ import {
   type ExerciseProgress,
   type WeekStreak,
 } from '@/lib/training-stats';
+import { dedupeExercises } from '@/lib/device-health-core';
+import type { ExerciseSummary } from '@/lib/health-data';
+import { activitySummary } from '@/lib/wearable-merge';
+import { deleteWearableRecord, listWearableRecords } from '@/lib/wearable-store';
+import { isLocalSource } from '../../../shared/wearables';
 import { syncTrainingWidgets } from '@/lib/training-widget-sync';
 
 const HISTORY_WEEKS = 26;
 const LIFT_COUNT = 6;
 const SPARK_SESSIONS = 12;
-const DEVICE_WORKOUT_DAYS = 7;
+/** The longest period Health Connect lets an app read. Imported records reach further back. */
+const DEVICE_WORKOUT_DAYS = 30;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const RADIUS = 16;
 const KIND_LABELS: Record<ScheduleCheckin['kind'], string> = {
@@ -74,6 +80,7 @@ const rowLayout = LinearTransition.duration(200).easing(EASE_IN_OUT);
 type HistoryData = {
   logs: WorkoutLog[];
   checkins: ScheduleCheckin[];
+  imported: ExerciseSummary[];
   streak: WeekStreak;
   /** False only when nothing was ever logged, not just in the loaded window. */
   everActive: boolean;
@@ -86,12 +93,14 @@ async function loadHistory(): Promise<HistoryData> {
   const now = new Date();
   const start = addDays(startOfWeek(now), -7 * (HISTORY_WEEKS - 1)).toISOString();
   const end = addDays(startOfLocalDay(now), 1).toISOString();
-  const [logs, checkins, plan, priorBestKg] = await Promise.all([
+  const [logs, checkins, plan, priorBestKg, records] = await Promise.all([
     listWorkoutLogsBetween(start, end),
     listCheckinsBetween(start, end),
     loadTodayPlan({ now }).catch(() => null),
     bestWeightsBefore(start),
+    listWearableRecords({ start: new Date(start), end: new Date(end) }),
   ]);
+  const imported = records.flatMap((record) => (record.kind === 'activity' ? [activitySummary(record)] : []));
   // Logs saved from a plan before entries were linked copied the plan text into notes; hide that copy.
   const copiedPrefixes = (plan?.library ?? []).flatMap((item) => scheduleDays(item.schedule).map((day) => `${day} · `));
   for (const log of logs) {
@@ -102,7 +111,7 @@ async function loadHistory(): Promise<HistoryData> {
     weekStreak(activeDayKeys([...logs, ...checkins].map((item) => item.performedAt)), 3, now);
   const everActive =
     logs.length > 0 || checkins.length > 0 || streak.best > 0 || priorBestKg.size > 0;
-  return { logs, checkins, streak, everActive, priorBestKg, now };
+  return { logs, checkins, imported, streak, everActive, priorBestKg, now };
 }
 
 function errorMessage(cause: unknown) {
@@ -146,7 +155,7 @@ function formatShortDay(key: string) {
 export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => void; initialDate?: string }) {
   const theme = useTheme();
   const reduced = useReducedMotion();
-  const deviceWorkouts = useDeviceWorkouts(DEVICE_WORKOUT_DAYS);
+  const { state: device, refresh: refreshDevice } = useDeviceWorkouts(DEVICE_WORKOUT_DAYS);
   const [data, setData] = useState<HistoryData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requestedDate = initialDate && DATE_KEY.test(initialDate) ? initialDate : null;
@@ -181,8 +190,15 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
   );
 
   const days = useMemo(
-    () => (data ? summarizeDays(data.logs, data.checkins) : new Map<string, DaySummary>()),
-    [data]
+    () =>
+      data
+        ? summarizeDays(
+            data.logs,
+            data.checkins,
+            dedupeExercises([...('workouts' in device ? device.workouts : []), ...data.imported])
+          )
+        : new Map<string, DaySummary>(),
+    [data, device]
   );
   const activeKeys = useMemo(() => [...days.keys()].sort(), [days]);
   const records = useMemo(() => (data ? personalRecordLogIds(data.logs, data.priorBestKg) : new Set<string>()), [data]);
@@ -226,9 +242,10 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
             showDeleteError(cause);
           }
           await reload();
+          refreshDevice();
         })();
       }),
-    [reload, selectedDate]
+    [refreshDevice, reload, selectedDate]
   );
 
   if (!data) {
@@ -246,16 +263,27 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
     );
   }
 
-  if (!data.everActive) {
+  const deviceError =
+    device.kind === 'error' ? (
+      <ThemedText selectable type="small" style={{ color: theme.error }}>
+        {device.message}
+      </ThemedText>
+    ) : null;
+
+  if (!data.everActive && !days.size) {
     return (
       <Animated.View entering={reduced ? undefined : fadeIn(180)} style={styles.root}>
         <View style={[styles.empty, { backgroundColor: theme.card }]}>
           <ThemedText type="smallBold">No workouts yet</ThemedText>
+          <ThemedText type="small" style={{ color: theme.textSecondary }}>
+            Log an exercise, or bring in workouts from a watch or a file.
+          </ThemedText>
           <Button mode="contained" onPress={onBrowse}>
             Browse exercises
           </Button>
+          <Button onPress={() => router.push('/connections')}>Add a wearable or file</Button>
         </View>
-        <DeviceWorkouts state={deviceWorkouts} days={DEVICE_WORKOUT_DAYS} />
+        {deviceError}
       </Animated.View>
     );
   }
@@ -329,7 +357,22 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
                       onDelete={() => remove(`Delete ${checkin.name}?`, () => deleteCheckin(checkin.id))}
                     />
                   ))}
-                  {!summary || (!summary.logs.length && !summary.checkins.length) ? (
+                  {summary?.activities.map((activity) => {
+                    const separator = activity.id.indexOf(':');
+                    const source = activity.source ?? '';
+                    return (
+                      <ActivityRow
+                        key={activity.id}
+                        workout={activity}
+                        onDelete={
+                          isLocalSource(source) && activity.id.startsWith(`${source}:`)
+                            ? () => remove(`Delete ${activity.name}?`, () => deleteWearableRecord(source, 'activity', activity.id.slice(separator + 1)))
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
+                  {!summary || (!summary.logs.length && !summary.checkins.length && !summary.activities.length) ? (
                     <View style={styles.nothing}>
                       <ThemedText type="small" style={{ color: theme.textSecondary }}>
                         Nothing logged
@@ -365,7 +408,7 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
           </View>
         ) : null}
 
-        <DeviceWorkouts state={deviceWorkouts} days={DEVICE_WORKOUT_DAYS} />
+        {deviceError}
       </Animated.View>
     </LayoutAnimationConfig>
   );

@@ -31,7 +31,7 @@ const WEEKDAY_LABELS = [
 ] as const;
 
 type Props = {
-  days: ReadonlyMap<string, Pick<DaySummary, 'sets' | 'checkins'>>;
+  days: ReadonlyMap<string, Pick<DaySummary, 'sets' | 'checkins' | 'activities'>>;
   now: Date;
   selected: string | null;
   onSelect: (date: string) => void;

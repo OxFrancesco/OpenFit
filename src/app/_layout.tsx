@@ -110,7 +110,8 @@ function AppLayout() {
               <Stack.Screen name="workout-schedule" options={{ title: 'Schedule' }} />
               <Stack.Screen name="fitness" options={{ title: 'Workouts' }} />
               <Stack.Screen name="settings" options={{ title: 'Settings' }} />
-              <Stack.Screen name="connections" options={{ title: 'Connections' }} />
+              <Stack.Screen name="connections" options={{ title: 'Wearables and apps' }} />
+              <Stack.Screen name="heart-rate" options={{ title: 'Live heart rate' }} />
               <Stack.Screen
                 name="log-workout"
                 options={{

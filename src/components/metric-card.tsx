@@ -82,6 +82,11 @@ export function MetricCard({
           label={`${def.label.toLowerCase()} value`}
         />
 
+        {metric?.sources?.length ? (
+          <ThemedText type="caption" style={{ color: theme.textSecondary }} numberOfLines={1} accessibilityLabel={`From ${metric.sources.join(' and ')}`}>
+            {metric.sources.join(', ')}
+          </ThemedText>
+        ) : null}
         {metric?.status === 'error' && (
           <ThemedText type="caption" style={{ color: theme.error }} numberOfLines={1}>
             {metric.error}

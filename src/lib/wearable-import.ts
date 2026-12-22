@@ -19,5 +19,6 @@ export async function importActivityFiles(files: { name: string; bytes: Uint8Arr
     await saveWearableRecords('file', [...activities.values()]);
     clearSnapshotCache();
   }
-  return { imported: activities.size, failed };
+  const starts = [...activities.values()].map((activity) => activity.startTime).sort();
+  return { imported: activities.size, first: starts[0], last: starts.at(-1), failed };
 }

@@ -1,17 +1,23 @@
-import { disconnectDeviceHealth } from './health-source';
-import { forgetCloudProviders } from './wearable-sync';
-import { clearStoredToken } from './token-store';
-import { clearSnapshotCache } from './health-cache';
+import { unregisterWidgetRefresh } from './background-refresh';
 import { loadDashboardPrefs } from './dashboard-prefs';
+import { clearSnapshotCache } from './health-cache';
+import { disconnectDeviceHealth } from './health-source';
+import { clearStoredToken } from './token-store';
+import { forgetCloudProviders } from './wearable-sync';
 import { emptyWidgetData } from './widget-data';
 import { syncWidgets } from './widget-sync';
-import { unregisterWidgetRefresh } from './background-refresh';
 
-export async function clearHealthSession() {
+/** Stops reading this phone's health store. Connected accounts and imported files stay. */
+export async function disconnectPhoneHealth() {
   await disconnectDeviceHealth();
-  await forgetCloudProviders();
   clearSnapshotCache();
-  await clearStoredToken();
   await syncWidgets(emptyWidgetData(await loadDashboardPrefs()));
   await unregisterWidgetRefresh();
+}
+
+/** For sign-out: nothing that belongs to the account may stay readable on the device. */
+export async function clearHealthSession() {
+  await forgetCloudProviders();
+  await clearStoredToken();
+  await disconnectPhoneHealth();
 }

@@ -5,6 +5,7 @@ import {
   type ScheduleCheckin,
   type WorkoutLog,
 } from '@/lib/fitness-domain';
+import type { ExerciseSummary } from '@/lib/health-data';
 
 /** Weeks start on Monday. Gym plans are weekly, so streaks count weeks, not days. */
 const WEEK_STARTS_ON = 1;
@@ -76,18 +77,24 @@ export type DaySummary = {
   date: string;
   logs: WorkoutLog[];
   checkins: ScheduleCheckin[];
+  /** Workouts recorded by a watch, another app or a file. */
+  activities: ExerciseSummary[];
   volumeKg: number;
   sets: number;
   scheduleDays: string[];
 };
 
-export function summarizeDays(logs: readonly WorkoutLog[], checkins: readonly ScheduleCheckin[]) {
+export function summarizeDays(
+  logs: readonly WorkoutLog[],
+  checkins: readonly ScheduleCheckin[],
+  activities: readonly ExerciseSummary[] = []
+) {
   const days = new Map<string, DaySummary>();
   const day = (performedAt: string) => {
     const key = dayKey(new Date(performedAt));
     let summary = days.get(key);
     if (!summary) {
-      summary = { date: key, logs: [], checkins: [], volumeKg: 0, sets: 0, scheduleDays: [] };
+      summary = { date: key, logs: [], checkins: [], activities: [], volumeKg: 0, sets: 0, scheduleDays: [] };
       days.set(key, summary);
     }
     return summary;
@@ -107,9 +114,11 @@ export function summarizeDays(logs: readonly WorkoutLog[], checkins: readonly Sc
     summary.checkins.push(checkin);
     addScheduleDay(summary, checkin.schedule.scheduleDay);
   }
+  for (const activity of activities) if (activity.startTime) day(activity.startTime).activities.push(activity);
   for (const summary of days.values()) {
     summary.logs.sort((left, right) => left.performedAt.localeCompare(right.performedAt));
     summary.checkins.sort((left, right) => left.performedAt.localeCompare(right.performedAt));
+    summary.activities.sort((left, right) => (left.startTime ?? '').localeCompare(right.startTime ?? ''));
   }
   return days;
 }
@@ -124,7 +133,7 @@ export type HeatmapCell = {
 
 /** Columns of Monday-first weeks ending with the current week. */
 export function heatmapWeeks(
-  days: ReadonlyMap<string, Pick<DaySummary, 'sets' | 'checkins'>>,
+  days: ReadonlyMap<string, Pick<DaySummary, 'sets' | 'checkins'> & Partial<Pick<DaySummary, 'activities'>>>,
   weeks: number,
   now = new Date()
 ) {
@@ -132,7 +141,7 @@ export function heatmapWeeks(
   const firstWeek = addDays(startOfWeek(now), -7 * (Math.max(1, weeks) - 1));
   const size = (key: string) => {
     const summary = days.get(key);
-    return summary ? summary.sets + summary.checkins.length : 0;
+    return summary ? summary.sets + summary.checkins.length + (summary.activities?.length ?? 0) : 0;
   };
   const columns: { weekStart: string; cells: HeatmapCell[] }[] = [];
   let busiest = 0;

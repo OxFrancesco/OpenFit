@@ -1,9 +1,10 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import type { ExerciseSummary } from '@/lib/health-data';
 import { getCachedSnapshot, isSnapshotFresh } from '@/lib/health-cache';
-import { fetchHealthSnapshot, isHealthEnabled } from '@/lib/health-source';
+import { autoSync } from '@/lib/wearable-sync';
+import { fetchHealthSnapshot, hasHealthData } from '@/lib/health-source';
 
 export type DeviceWorkoutsState =
   | { kind: 'unavailable' }
@@ -12,19 +13,21 @@ export type DeviceWorkoutsState =
   | { kind: 'error'; message: string; workouts: ExerciseSummary[] };
 
 /**
- * Workouts recorded by other apps on this phone (Health Connect / Apple
- * Health) for the last `days`. A fresh dashboard snapshot for the same range
+ * Workouts from the phone's health store, connected accounts, imported files
+ * and Bluetooth sessions for the last `days`, without duplicates. A fresh dashboard snapshot for the same range
  * answers instantly; otherwise this reads sessions only, without touching
  * the dashboard's cache.
  */
-export function useDeviceWorkouts(days = 7): DeviceWorkoutsState {
+export function useDeviceWorkouts(days = 7) {
   const [state, setState] = useState<DeviceWorkoutsState>({ kind: 'unavailable' });
+
+  const [version, setVersion] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
       (async () => {
-        if (!(await isHealthEnabled())) {
+        if (!(await hasHealthData())) {
           if (active) setState({ kind: 'unavailable' });
           return;
         }
@@ -46,8 +49,16 @@ export function useDeviceWorkouts(days = 7): DeviceWorkoutsState {
       return () => {
         active = false;
       };
-    }, [days])
+      // `version` is only here to read again on request.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [days, version])
   );
 
-  return state;
+  const refresh = useCallback(() => setVersion((value) => value + 1), []);
+  useEffect(() => {
+    void autoSync().then((changed) => {
+      if (changed) refresh();
+    });
+  }, [refresh]);
+  return { state, refresh };
 }

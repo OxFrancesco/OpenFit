@@ -11,7 +11,13 @@ export function SleepCard({ sessions }: { sessions: SleepSummary[] }) {
     ? sessions.map((session) => ({
         id: session.id,
         value: <ThemedText type="metric">{formatSleepDuration(session)}</ThemedText>,
-        detail: `${session.kind === 'nap' ? 'Nap' : 'Night'}${session.endTime ? ` · ${formatDateTime(session.endTime)}` : ''}`,
+        detail: [
+          session.kind === 'nap' ? 'Nap' : 'Night',
+          session.endTime ? formatDateTime(session.endTime) : null,
+          session.deepMinutes ? `${formatMinutes(session.deepMinutes)} deep` : null,
+          session.remMinutes ? `${formatMinutes(session.remMinutes)} REM` : null,
+          ...(session.sources ?? []),
+        ].filter(Boolean).join(' · '),
       }))
     : [{ id: 'empty', value: <ThemedText type="metric">--</ThemedText> }];
   return (
@@ -31,8 +37,12 @@ function formatSleepDuration(session: SleepSummary) {
     return '--';
   }
 
-  const minutes = Math.round(raw);
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return formatMinutes(raw);
+}
+
+function formatMinutes(value: number) {
+  const minutes = Math.round(value);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 function formatDateTime(value: string) {

@@ -61,3 +61,10 @@ test('records a provider does not let apps keep expire', () => run(`
   await sync.dropExpiredRecords();
   expect(deleted).toEqual(['whoop']);
 `));
+
+test('another account never sees the previous one\'s data', () => run(`
+  await sync.bindWearableAccount('a'); await sync.bindWearableAccount('a');
+  expect(deleted).toEqual([]);
+  await sync.bindWearableAccount('b');
+  expect(deleted).toEqual(['all']); expect(times.owner).toBe('b');
+`));

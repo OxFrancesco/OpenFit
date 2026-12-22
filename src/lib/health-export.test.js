@@ -28,8 +28,8 @@ test('preserves zero, missing values, daily measurements, sessions and all logs 
   expect(md).toContain('| Steps | 0 | steps | loaded |');
   expect(md).toContain('| Weight | Unknown | kg | empty |');
   expect(md).toContain('| 2026-09-14 | Steps | 0 | steps |');
-  expect(md).toContain('| sleep | Unknown | Unknown | 400 | Unknown |');
-  expect(md).toContain('| Walk | walking | Unknown | Unknown | 20 | Unknown | 1 | 1500 |');
+  expect(md).toContain('| sleep | Unknown | Unknown | 400 | Unknown | Unknown | Unknown | Unknown |');
+  expect(md).toContain('| Walk | walking | Unknown | Unknown | 20 | Unknown | 1 | 1500 | Unknown | Unknown | Unknown | Unknown |');
   expect(md).toContain('entry-124');
   expect(md).toContain('a&#124;b &lt;script&gt;');
   expect(md).not.toContain('must-not-export');

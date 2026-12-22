@@ -65,6 +65,30 @@ export async function syncDueProviders(connections?: FitnessConnectionSummary[])
   };
 }
 
+const OWNER_KEY = 'owner';
+const AUTO_CHECK_MS = 10 * 60 * 1000;
+let lastCheck = 0;
+
+/** Clears another account's data if the previous one never signed out properly. */
+export async function bindWearableAccount(userId: string) {
+  const owner = (await loadSyncTimes())[OWNER_KEY];
+  if (owner === userId) return;
+  if (owner) await forgetCloudProviders();
+  await saveSyncTime(OWNER_KEY, userId);
+}
+
+/** Keeps connected providers up to date while the app is used. Quiet: the Connections screen shows problems. */
+export async function autoSync() {
+  if (Date.now() - lastCheck < AUTO_CHECK_MS) return false;
+  lastCheck = Date.now();
+  try {
+    return (await syncDueProviders()).changed;
+  } catch {
+    lastCheck = 0;
+    return false;
+  }
+}
+
 export async function forgetProvider(provider: CloudProviderId) {
   epoch += 1;
   await deleteWearableSource(provider);
@@ -73,6 +97,7 @@ export async function forgetProvider(provider: CloudProviderId) {
 
 export async function forgetCloudProviders() {
   epoch += 1;
+  lastCheck = 0;
   await clearCloudWearables();
   clearSnapshotCache();
 }

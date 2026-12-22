@@ -1,64 +1,47 @@
 import { StyleSheet, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import { IconButton } from 'react-native-paper';
 
-import { MetricIcon } from '@/components/metric-icon';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import type { DeviceWorkoutsState } from '@/hooks/use-device-workouts';
 import type { ExerciseSummary } from '@/lib/health-data';
-import { healthSourceName } from '@/lib/health-source';
 
-/** Workouts other apps wrote to the phone's health store, read-only. */
-export function DeviceWorkouts({ state, days }: { state: DeviceWorkoutsState; days: number }) {
-  const theme = useTheme();
-  if (state.kind === 'unavailable') return null;
-  if (state.kind !== 'error' && !state.workouts.length) return null;
+const number = (value: number, digits = 0) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
 
-  return (
-    <Animated.View entering={FadeIn.duration(180)} style={styles.section}>
-      <View style={styles.header}>
-        <ThemedText type="smallBold">From {healthSourceName}</ThemedText>
-        <ThemedText type="caption" style={{ color: theme.textSecondary }}>
-          Last {days} days
-        </ThemedText>
-      </View>
-      {state.kind === 'error' ? (
-        <ThemedText type="small" style={{ color: theme.error }}>
-          {state.message}
-        </ThemedText>
-      ) : null}
-      {state.workouts.map((workout) => (
-        <DeviceWorkoutRow key={workout.id} workout={workout} />
-      ))}
-    </Animated.View>
-  );
-}
-
-function DeviceWorkoutRow({ workout }: { workout: ExerciseSummary }) {
+/** One workout recorded by a watch, another app, a file or a Bluetooth sensor. */
+export function ActivityRow({ workout, onDelete }: { workout: ExerciseSummary; onDelete?: () => void }) {
   const theme = useTheme();
   const stats = [
     workout.activeMinutes !== null ? formatDuration(workout.activeMinutes) : null,
-    workout.caloriesKcal !== null ? `${Math.round(workout.caloriesKcal)} kcal` : null,
-    workout.distanceKm !== null ? `${workout.distanceKm.toLocaleString(undefined, { maximumFractionDigits: 2 })} km` : null,
+    workout.distanceKm ? `${number(workout.distanceKm, 2)} km` : null,
+    workout.caloriesKcal ? `${number(workout.caloriesKcal)} kcal` : null,
+    workout.avgHeartRate ? `${number(workout.avgHeartRate)} bpm` : null,
+    workout.elevationGainM ? `${number(workout.elevationGainM)} m up` : null,
   ].filter((stat): stat is string => stat !== null);
+  const origin = [workout.startTime ? formatTime(workout.startTime) : null, ...(workout.sources ?? [])].filter(Boolean).join(' · ');
 
   return (
-    <View style={[styles.row, { backgroundColor: theme.card, borderColor: theme.separator }]}>
-      <View style={[styles.icon, { backgroundColor: theme.secondaryContainer }]}>
-        <MetricIcon icon="figure.run" glyph="🏃" size={18} color={theme.text} />
-      </View>
-      <View style={styles.copy}>
+    <View style={[styles.row, { backgroundColor: theme.surfaceContainerHigh }]}>
+      <View accessible accessibilityLabel={[workout.name, ...stats, origin].join(', ')} style={styles.copy}>
         <ThemedText type="smallBold" numberOfLines={1}>
           {workout.name}
         </ThemedText>
-        <ThemedText type="caption" style={{ color: theme.textSecondary }}>
-          {workout.startTime ? formatWhen(workout.startTime) : ''}
+        <ThemedText type="small" style={[styles.stats, { color: theme.textSecondary }]}>
+          {stats.join(' · ')}
+        </ThemedText>
+        <ThemedText type="caption" style={{ color: theme.textSecondary }} numberOfLines={2}>
+          {origin}
         </ThemedText>
       </View>
-      <ThemedText selectable type="small" style={[styles.stats, { color: theme.textSecondary }]}>
-        {stats.join(' · ')}
-      </ThemedText>
+      {onDelete ? (
+        <IconButton
+          icon="delete-outline"
+          iconColor={theme.textSecondary}
+          onPress={onDelete}
+          accessibilityLabel={`Delete ${workout.name}`}
+          style={styles.delete}
+        />
+      ) : null}
     </View>
   );
 }
@@ -68,46 +51,14 @@ function formatDuration(minutes: number) {
   return whole >= 60 ? `${Math.floor(whole / 60)}h ${whole % 60}m` : `${whole} min`;
 }
 
-function formatWhen(iso: string) {
+function formatTime(iso: string) {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
 const styles = StyleSheet.create({
-  section: {
-    gap: Spacing.two,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    padding: Spacing.three,
-  },
-  icon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  copy: {
-    flex: 1,
-    gap: Spacing.half,
-  },
-  stats: {
-    fontVariant: ['tabular-nums'],
-    textAlign: 'right',
-    maxWidth: 140,
-  },
+  row: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderCurve: 'continuous', minHeight: 56 },
+  copy: { flex: 1, minWidth: 0, gap: Spacing.half, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
+  stats: { fontVariant: ['tabular-nums'] },
+  delete: { width: 48, height: 48, margin: 0 },
 });

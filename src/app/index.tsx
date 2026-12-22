@@ -19,6 +19,8 @@ import { getApiBaseUrl } from '@/lib/api-base';
 import { DEBUG_ENABLED } from '@/lib/debug';
 import { bindSnapshotAccount, clearSnapshotCache, getCachedSnapshot, setCachedSnapshot } from '@/lib/health-cache';
 import { connectDeviceHealth, fetchHealthSnapshot, fetchHealthMetrics, isHealthEnabled, healthSourceName } from '@/lib/health-source';
+import { autoSync, bindWearableAccount } from '@/lib/wearable-sync';
+import { hasWearableRecords } from '@/lib/wearable-store';
 import { registerWidgetRefresh } from '@/lib/background-refresh';
 import { loadDashboardPrefs, saveDashboardPrefs } from '@/lib/dashboard-prefs';
 import { defaultPrefs, type DashboardPrefs } from '@/lib/dashboard-prefs-core';
@@ -48,6 +50,8 @@ export default function HomeScreen() {
   const { isLoaded: accountLoaded, userId } = useAuth();
   const { user } = useUser();
   const [connected, setConnected] = useState(false);
+  const [hasWearables, setHasWearables] = useState(false);
+  const [reload, setReload] = useState(0);
   const [snapshot, setSnapshot] = useState<HealthSnapshot | null>(null);
   const [authState, setAuthState] = useState<LoadState>('idle');
   const [healthState, setHealthState] = useState<LoadState>('idle');
@@ -73,15 +77,23 @@ export default function HomeScreen() {
     bindSnapshotAccount(userId ?? null);
     setSnapshot(null);
     setConnected(false);
-    Promise.all([loadDashboardPrefs(), isHealthEnabled()]).then(([stored, enabled]) => {
+    setHasWearables(false);
+    const load = async () => {
+      if (userId) await bindWearableAccount(userId);
+      const [stored, enabled, wearables] = await Promise.all([loadDashboardPrefs(), isHealthEnabled(), hasWearableRecords()]);
       if (!active) return;
-      setPrefs(stored); setConnected(enabled); setRestoring(false);
-    }).catch(cause => { if (active) { setError(String(cause)); setRestoring(false); } });
+      setPrefs(stored); setConnected(enabled); setHasWearables(wearables); setRestoring(false);
+      if (!userId || !await autoSync() || !active) return;
+      setHasWearables(await hasWearableRecords());
+      setReload(count => count + 1);
+    };
+    load().catch(cause => { if (active) { setError(String(cause)); setRestoring(false); } });
     return () => { active = false; ++generation.current; };
   }, [accountLoaded, userId]));
 
+  const ready = connected || hasWearables;
   const loadHealth = useCallback(async () => {
-    if (!connected || !userId) return;
+    if (!ready || !userId) return;
     const request = ++generation.current;
     const cached = getCachedSnapshot(rangeDays);
     setSnapshot(cached?.snapshot ?? null);
@@ -95,16 +107,16 @@ export default function HomeScreen() {
     } catch (cause) {
       if (generation.current === request) { setHealthState('error'); setError(cause instanceof Error ? cause.message : String(cause)); }
     }
-  }, [connected, userId, rangeDays, neededIds]);
+  }, [ready, userId, rangeDays, neededIds]);
   useEffect(() => {
     const timer = setTimeout(() => { void loadHealth(); }, 0);
     return () => { clearTimeout(timer); };
-  }, [loadHealth]);
+  }, [loadHealth, reload]);
   useEffect(() => {
     if (restoring) return;
     if (connected) void registerWidgetRefresh().catch(() => undefined);
-    else void syncWidgets(emptyWidgetData(prefs)).catch(() => undefined);
-  }, [connected, restoring, prefs]);
+    else if (!hasWearables) void syncWidgets(emptyWidgetData(prefs)).catch(() => undefined);
+  }, [connected, hasWearables, restoring, prefs]);
 
   async function connect() {
     if (!userId) { router.push('/account'); return; }
@@ -143,7 +155,7 @@ export default function HomeScreen() {
   });
 
   // ── Auth gate: sign-in screen when not authenticated ──
-  if (!userId || !connected) {
+  if (!userId || !ready) {
     // Avoid flashing the sign-in screen while the stored session restores.
     if (restoring || !accountLoaded) {
       return (
@@ -163,18 +175,28 @@ export default function HomeScreen() {
           <View style={[styles.connectionCard, { backgroundColor: theme.primaryContainer }]}>
             <MaterialIcon name="monitor-heart" size={40} color={theme.onPrimaryContainer} />
             <ThemedText type="subtitle" style={{ color: theme.onPrimaryContainer }}>
-              {userId ? `Connect ${healthSourceName}` : 'Sign in to OpenFit'}
+              {!userId ? 'Sign in to OpenFit' : Platform.OS === 'web' ? 'Connect a wearable' : `Connect ${healthSourceName}`}
             </ThemedText>
             <ThemedText style={{ color: theme.onPrimaryContainer }}>
-              {Platform.OS === 'web' ? 'Use OpenFit on iPhone or Android to read device health data. Your workouts and account are available here.' : 'Read activity, sleep, heart, body and nutrition data from this phone for your dashboard and widgets. Choose what to allow on the next screen.'}
+              {Platform.OS === 'web' ? 'Connect an account such as Oura or Withings, or import workout files. Apple Health and Health Connect need the phone app.' : 'Read activity, sleep, heart, body and nutrition data from this phone for your dashboard and widgets. Choose what to allow on the next screen.'}
             </ThemedText>
             {authState === 'loading' ? (
               <LoadingDots color={theme.primary} />
             ) : (
-              <Button mode="contained" disabled={Boolean(userId) && Platform.OS === 'web'} onPress={connect}>
-                {userId ? `Choose ${healthSourceName} permissions` : 'Sign in'}
+              <Button mode="contained" onPress={userId && Platform.OS === 'web' ? () => router.push('/connections') : connect}>
+                {!userId ? 'Sign in' : Platform.OS === 'web' ? 'See wearables' : `Choose ${healthSourceName} permissions`}
               </Button>
             )}
+            {userId && Platform.OS !== 'web' ? (
+              <Button textColor={theme.onPrimaryContainer} onPress={() => router.push('/connections')}>
+                Other ways to add a wearable
+              </Button>
+            ) : null}
+            {!userId ? (
+              <Button textColor={theme.onPrimaryContainer} onPress={() => router.push('/fitness')}>
+                Log workouts without an account
+              </Button>
+            ) : null}
           </View>
           {error && <ErrorBanner message={error} />}
           <List.Accordion
@@ -187,10 +209,10 @@ export default function HomeScreen() {
           >
             <View style={styles.signInDisclosureBlock}>
               <ThemedText type="small" themeColor="textSecondary">
-                Health records are read on your phone. They are not uploaded for the dashboard or widgets. You can separately choose to share a health summary with the coach through Cloudflare AI.
+                Health records are read on your phone and are not uploaded. If you connect an account such as Oura, the OpenFit server fetches that data for you, passes it to this device and does not store it.
               </ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
-                Clerk manages sign-in. Coach messages are encrypted and retained for up to 90 days. Voice recordings go to ElevenLabs only when you use voice input. OpenFit does not sell health data or share it with advertisers.
+                Clerk manages sign-in. Access to connected accounts is stored encrypted on the server until you disconnect. OpenFit does not sell health data or share it with advertisers.
               </ThemedText>
             </View>
           </List.Accordion>
@@ -256,6 +278,11 @@ export default function HomeScreen() {
           </Section>
 
           {error && <ErrorBanner message={error} />}
+          {!connected && Platform.OS !== 'web' ? (
+            <Button mode="outlined" loading={authState === 'loading'} onPress={connect} style={{ alignSelf: 'flex-start' }}>
+              Add {healthSourceName}
+            </Button>
+          ) : null}
 
           {/* ── Range segmented control ── */}
           <Section index={1}>

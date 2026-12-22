@@ -33,7 +33,8 @@ export function buildHealthMarkdown(data: HealthExportData) {
     `Device health source: ${cell(data.source)}`,
     `Device health period: ${snapshot ? cell(snapshot.rangeLabel) : 'Unavailable'}. Requested window: last 30 days including today.`,
     'Manual gym logs: all entries saved on this device, including entries saved before signing out.',
-    'Account identifiers, credentials, provider connections, and coach conversations are excluded.',
+    'Account identifiers, credentials, and provider connections are excluded.',
+    'Records read directly from providers that do not allow AI use are left out.',
     'Unavailable records may reflect permissions or missing measurements. Today may be incomplete. Period values use each metric\'s app aggregation and are not necessarily totals.', '',
     '## Daily goals', '', table(['Metric', 'Goal', 'Unit'], data.goals.map(g => [g.label, g.value, g.unit])),
     '## Device health metrics', '',
@@ -43,10 +44,10 @@ export function buildHealthMarkdown(data: HealthExportData) {
     lines.push(table(['Metric', 'Period value', 'Unit', 'Status'], snapshot.metrics.map(m => [m.label, m.status === 'loaded' ? m.value : null, m.unit, m.status])));
     lines.push('### Daily measurements', '', table(['Date', 'Metric', 'Value', 'Unit'], snapshot.metrics.flatMap(m =>
       (m.dailyValues ?? []).map(day => [day.date, m.label, day.value, m.unit]))));
-    lines.push('## Sleep sessions', '', table(['Kind', 'Start', 'End', 'Minutes asleep', 'Minutes in sleep period'], snapshot.sleepSessions.map(s =>
-      [s.kind, s.startTime, s.endTime, s.minutesAsleep, s.minutesInSleepPeriod])));
-    lines.push('## Device workouts', '', table(['Workout', 'Type', 'Start', 'End', 'Active minutes', 'Calories kcal', 'Distance km', 'Steps'], snapshot.exercises.map(e =>
-      [e.name, e.type, e.startTime, e.endTime, e.activeMinutes, e.caloriesKcal, e.distanceKm, e.steps])));
+    lines.push('## Sleep sessions', '', table(['Kind', 'Start', 'End', 'Minutes asleep', 'Minutes in sleep period', 'Deep minutes', 'REM minutes', 'Source'], snapshot.sleepSessions.map(s =>
+      [s.kind, s.startTime, s.endTime, s.minutesAsleep, s.minutesInSleepPeriod, s.deepMinutes, s.remMinutes, s.sources?.join(', ')])));
+    lines.push('## Device workouts', '', table(['Workout', 'Type', 'Start', 'End', 'Active minutes', 'Calories kcal', 'Distance km', 'Steps', 'Average heart rate', 'Max heart rate', 'Elevation m', 'Source'], snapshot.exercises.map(e =>
+      [e.name, e.type, e.startTime, e.endTime, e.activeMinutes, e.caloriesKcal, e.distanceKm, e.steps, e.avgHeartRate, e.maxHeartRate, e.elevationGainM, e.sources?.join(', ')])));
   }
   lines.push('## Manual gym logs', '', table(['Date', 'Exercise', 'Sets', 'Reps per set', 'Weight kg', 'Entered unit', 'Notes'], data.workouts.map(w =>
     [w.performedAt, w.exerciseName, w.sets, w.reps, w.weightKg, w.enteredUnit, w.notes || 'None'])));

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import {
+  connectFitnessProviderWithKey,
   disconnectFitnessConnection,
   fetchFitnessConnections,
   finalizeFitnessConnection,
@@ -25,6 +26,10 @@ import {
   type FitnessOAuthRouteParams,
 } from '@/lib/fitness-oauth-return';
 
+import { forgetProvider, syncProvider } from '@/lib/wearable-sync';
+import { loadSyncTimes } from '@/lib/wearable-store';
+import { CLOUD_PROVIDERS } from '../../shared/wearable-providers';
+
 WebBrowser.maybeCompleteAuthSession();
 
 const NATIVE_RETURN_URI = 'fitty://fitness-oauth';
@@ -42,12 +47,12 @@ function messageFromCompletion(completion: FitnessOAuthCompletionParams) {
     return null;
   }
   if (completion.status === 'cancelled') {
-    return `${completion.provider === 'strava' ? 'Strava' : 'Garmin'} connection was cancelled.`;
+    return `${CLOUD_PROVIDERS[completion.provider].name} connection was cancelled.`;
   }
   switch (completion.error) {
     case 'authorization_cancelled':
     case 'access_denied':
-      return `${completion.provider === 'strava' ? 'Strava' : 'Garmin'} connection was cancelled.`;
+      return `${CLOUD_PROVIDERS[completion.provider].name} connection was cancelled.`;
     case 'insufficient_scope':
       return 'The provider did not grant the permissions OpenFit requested.';
     case 'provider_unavailable':
@@ -82,6 +87,8 @@ export function useFitnessConnections(googleConnected: boolean) {
   const [completionMessage, setCompletionMessage] = useState<string | null>(null);
   const [failedDisconnectProvider, setFailedDisconnectProvider] =
     useState<ConnectableFitnessProviderId | null>(null);
+  const [syncTimes, setSyncTimes] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
   const operationRef = useRef<ConnectableFitnessProviderId | null>(null);
   const refreshRequestRef = useRef(0);
 
@@ -107,6 +114,7 @@ export function useFitnessConnections(googleConnected: boolean) {
       const response = await fetchFitnessConnections();
       if (requestId === refreshRequestRef.current) {
         setConnections(response.connections);
+        setSyncTimes(await loadSyncTimes());
         setRequestError(null);
       }
     } catch (caughtError) {
@@ -125,6 +133,19 @@ export function useFitnessConnections(googleConnected: boolean) {
       void refresh();
     }, [refresh])
   );
+
+  /** Reads the provider's data now. Connecting without importing anything would look broken. */
+  const importNow = useCallback(async (provider: ConnectableFitnessProviderId) => {
+    const { name, imports } = CLOUD_PROVIDERS[provider];
+    if (!imports) return;
+    const { count, warnings } = await syncProvider(provider);
+    setSyncTimes(await loadSyncTimes());
+    setNotice(
+      `${count ? `${name}: ${count} ${count === 1 ? 'record' : 'records'} up to date.` : `${name} returned no records for this period.`}${
+        warnings.length ? ` Not available: ${warnings.join(', ')}.` : ''
+      }`
+    );
+  }, []);
 
   const finalizeCompletion = useCallback(
     async (connectedCompletion: Extract<FitnessOAuthCompletionParams, { status: 'connected' }>) => {
@@ -165,6 +186,7 @@ export function useFitnessConnections(googleConnected: boolean) {
           if (active) {
             setCompletionMessage(null);
             await refresh();
+            await importNow(activeCompletion.provider);
           }
         } else {
           await clearPendingFitnessOAuthLink(activeCompletion.provider);
@@ -196,7 +218,7 @@ export function useFitnessConnections(googleConnected: boolean) {
     return () => {
       active = false;
     };
-  }, [completion, finalizeCompletion, refresh]);
+  }, [completion, finalizeCompletion, importNow, refresh]);
 
   const connect = useCallback(
     async (provider: ConnectableFitnessProviderId) => {
@@ -213,6 +235,7 @@ export function useFitnessConnections(googleConnected: boolean) {
       setFailedDisconnectProvider(null);
       setCompletionMessage(null);
       setRequestError(null);
+      setNotice(null);
       try {
         const returnUri = fitnessOAuthReturnUri();
         const { linkChallenge, linkVerifier } = await createFitnessOAuthLinkProof();
@@ -259,6 +282,7 @@ export function useFitnessConnections(googleConnected: boolean) {
         }
         await finalizeCompletion(callbackCompletion);
         await refresh();
+        await importNow(provider);
       } catch (caughtError) {
         await clearPendingFitnessOAuthLink(provider).catch(() => undefined);
         setRequestError(caughtError instanceof Error ? caughtError.message : String(caughtError));
@@ -267,7 +291,50 @@ export function useFitnessConnections(googleConnected: boolean) {
         setBusyProvider(null);
       }
     },
-    [finalizeCompletion, googleConnected, refresh]
+    [finalizeCompletion, googleConnected, importNow, refresh]
+  );
+
+  const runTask = useCallback(async (provider: ConnectableFitnessProviderId, task: () => Promise<void>) => {
+    if (operationRef.current) return false;
+    operationRef.current = provider;
+    setBusyProvider(provider);
+    setCompletionMessage(null);
+    setRequestError(null);
+    setNotice(null);
+    try {
+      await task();
+      return true;
+    } catch (caughtError) {
+      setRequestError(caughtError instanceof Error ? caughtError.message : String(caughtError));
+      return false;
+    } finally {
+      operationRef.current = null;
+      setBusyProvider(null);
+    }
+  }, []);
+
+  const sync = useCallback(
+    (provider: ConnectableFitnessProviderId) =>
+      runTask(provider, async () => {
+        try {
+          await importNow(provider);
+        } catch (cause) {
+          // The provider may have ended the connection; show its real state next to the message.
+          await refresh();
+          throw cause;
+        }
+      }),
+    [importNow, refresh, runTask]
+  );
+
+  const connectWithKey = useCallback(
+    (provider: ConnectableFitnessProviderId, key: string) =>
+      runTask(provider, async () => {
+        await connectFitnessProviderWithKey(provider, key);
+        await refresh();
+        await importNow(provider);
+      }),
+    [importNow, refresh, runTask]
   );
 
   const runDisconnect = useCallback(
@@ -279,8 +346,10 @@ export function useFitnessConnections(googleConnected: boolean) {
       setBusyProvider(provider);
       setCompletionMessage(null);
       setRequestError(null);
+      setNotice(null);
       try {
         await disconnectFitnessConnection(provider, forceLocal);
+        await forgetProvider(provider);
         setFailedDisconnectProvider(null);
         await refresh();
       } catch (caughtError) {
@@ -313,13 +382,17 @@ export function useFitnessConnections(googleConnected: boolean) {
     busyProvider,
     completion,
     connect,
+    connectWithKey,
     connections,
     disconnect,
     error: completionMessage ?? requestError,
     failedDisconnectProvider,
     loading,
+    notice,
     operationInProgress: busyProvider !== null,
     refresh,
     removeLocal,
+    sync,
+    syncTimes,
   };
 }
