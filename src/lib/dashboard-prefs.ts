@@ -32,6 +32,15 @@ export async function loadDashboardPrefs(): Promise<DashboardPrefs> {
   return prefs;
 }
 
+/** The saved layout without waiting, for the first frame. */
+export function readDashboardPrefs(): DashboardPrefs {
+  try {
+    return decodePrefs(SecureStore.getItem(PREFS_KEY), null);
+  } catch {
+    return decodePrefs(null, null);
+  }
+}
+
 export async function saveDashboardPrefs(prefs: DashboardPrefs) {
   // AFTER_FIRST_UNLOCK so the background widget-refresh task can read prefs.
   await SecureStore.setItemAsync(PREFS_KEY, JSON.stringify(prefs), {

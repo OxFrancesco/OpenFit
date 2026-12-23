@@ -7,6 +7,8 @@ import { fetchHealthSnapshot, fetchWorkoutDetails, hasHealthData } from '@/lib/h
 import { autoSync } from '@/lib/wearable-sync';
 
 const NONE: ExerciseSummary[] = [];
+/** The days people open first. Details of finished workouts are kept, so this costs requests only once. */
+const READ_AHEAD_WORKOUTS = 8;
 
 /**
  * Workouts from the phone's health store, connected accounts, imported files and
@@ -27,6 +29,7 @@ export function useDeviceWorkouts(days: number) {
         );
         setWorkouts(next);
         setError(null);
+        void fetchWorkoutDetails(next.slice(0, READ_AHEAD_WORKOUTS)).catch(() => undefined);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }

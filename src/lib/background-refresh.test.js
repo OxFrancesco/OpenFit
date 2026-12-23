@@ -37,7 +37,7 @@ function runScenario(scenario) {
       getItemAsync: async key => key === 'openfit.device-health-owner.v1' ? enabled ? 'connected-user' : null : entries.get(key) ?? null,
       setItemAsync: async (key, value) => entries.set(key, value),
     }));
-    mock.module('./src/lib/clerk-session', () => ({ clerkSession: session }));
+    mock.module('./src/lib/clerk-session', () => ({ clerkSession: session, knownUserId: () => undefined }));
     mock.module('./src/lib/device-health', () => ({
       healthSourceName: 'Health Connect',
       openHealthSettings: async () => {},
@@ -124,4 +124,27 @@ test('restricted background execution does not register a task', () => runScenar
   available = false;
   await registerWidgetRefresh();
   expect(register).not.toHaveBeenCalled();
+`));
+
+test('the phone is read before online sign-in answers, and finished metrics are passed on early', () => runScenario(`
+  const { fetchHealthSnapshot } = await import('./src/lib/health-source');
+  let finish;
+  fetch.mockImplementation((ids, start, end, parts, onPart) => {
+    onPart({ metric: { id: 'steps', value: 4321, dailyValues: [] } });
+    return new Promise((done) => { finish = done; });
+  });
+  const parts = [];
+  const reading = fetchHealthSnapshot({ days: 1, metricIds: ['steps', 'distance'], workouts: 'none' }, (part) => parts.push(part));
+  await Bun.sleep(120);
+  expect(parts.map((part) => part.metrics.map((metric) => [metric.id, metric.value]))).toEqual([[['steps', 4321]]]);
+  finish({ metrics: [{ id: 'steps', value: 4321 }, { id: 'distance', value: 3 }], exercises: [], sleepSessions: [] });
+  expect((await reading).metrics.map((metric) => metric.value)).toEqual([4321, 3]);
+  expect(session).not.toHaveBeenCalled();
+`));
+
+test('another signed-in account cannot read what the previous one allowed', () => runScenario(`
+  mock.module('./src/lib/clerk-session', () => ({ clerkSession: session, knownUserId: () => 'someone-else' }));
+  const { fetchHealthSnapshot } = await import('./src/lib/health-source');
+  await expect(fetchHealthSnapshot({ days: 1, metricIds: ['steps'] })).rejects.toThrow('Connect device health');
+  expect(fetch).not.toHaveBeenCalled();
 `));

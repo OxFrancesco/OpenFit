@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Linking } from 'react-native';
-import type { DeviceHealthResult } from './device-health-core';
+import type { DeviceHealthResult, OnHealthPart } from './device-health-core';
 import type { ExerciseSummary, HealthParts } from './health-data';
 import { healthKitWorkoutName } from './healthkit-workout-names';
 
@@ -13,7 +13,7 @@ async function requireReader() {
   return reader;
 }
 export async function requestDeviceHealth() { await (await requireReader()).requestReadAuthorization(); }
-export async function readDeviceHealth(ids: string[], start: Date, end: Date, _parts?: HealthParts) {
+export async function readDeviceHealth(ids: string[], start: Date, end: Date, _parts?: HealthParts, _onPart?: OnHealthPart) {
   const result = await (await requireReader()).read(ids, start.toISOString(), end.toISOString());
   return { ...result, exercises: result.exercises.map(exercise =>
     exercise.name === 'Workout' ? { ...exercise, name: healthKitWorkoutName(exercise.type) } : exercise) };

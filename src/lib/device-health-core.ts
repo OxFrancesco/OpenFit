@@ -9,6 +9,8 @@ export type DeviceHealthResult = {
   sleepSessions: HealthSnapshot['sleepSessions'];
 };
 
+export type OnHealthPart = (part: { metric?: DeviceMetric; sleep?: HealthSnapshot['sleepSessions'] }) => void;
+
 export function healthWindow(days: number, now = new Date()) {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);

@@ -6,8 +6,9 @@ import {
 import { getMetricDef } from './metric-catalog';
 import { healthAppName, healthAppNames } from './health-connect-apps';
 import { exerciseTypeName } from './health-connect-exercise-names';
+import { detailsEpoch, forgetDetails, getKnownDetails, rememberDetails, type WorkoutDetails } from './health-cache';
 import type { ExerciseSummary, HealthParts } from './health-data';
-import { fillWorkoutDetails, localDate, intervalMinutes, mergeSleepSessions, type DeviceHealthResult, type DeviceMetric } from './device-health-core';
+import { fillWorkoutDetails, localDate, intervalMinutes, mergeSleepSessions, type DeviceHealthResult, type DeviceMetric, type OnHealthPart } from './device-health-core';
 
 export const healthSourceName = 'Health Connect';
 type AggregateMapping = { type: AggregateResultRecordType; path: string[]; scale?: number };
@@ -98,11 +99,9 @@ function mainOrigin(readings: Reading[]) {
   for (const { date, origin } of readings) days.set(origin, (days.get(origin) ?? new Set()).add(date));
   return [...days].sort((a, b) => b[1].size - a[1].size)[0]?.[0] ?? '';
 }
-type WorkoutDetails = Pick<ExerciseSummary, 'caloriesKcal' | 'distanceKm' | 'avgHeartRate' | 'maxHeartRate' | 'elevationGainM'>;
 const NO_DETAILS: WorkoutDetails = { caloriesKcal: null, distanceKm: null, avgHeartRate: null, maxHeartRate: null, elevationGainM: null };
 /** Watches can deliver calories or heart rate some time after the workout itself. */
 const SETTLED_AFTER_MS = 6 * 60 * 60 * 1000;
-const detailsCache = new Map<string, WorkoutDetails>();
 
 /**
  * Health Connect stores calories, distance and heart rate apart from the workout, so every
@@ -111,8 +110,9 @@ const detailsCache = new Map<string, WorkoutDetails>();
  */
 async function workoutDetails(startTime: string, endTime: string, allowed: ReadonlySet<string>): Promise<WorkoutDetails> {
   const key = `${startTime}/${endTime}/${[...allowed].sort().join()}`;
-  const known = detailsCache.get(key);
+  const known = getKnownDetails(key);
   if (known) return known;
+  const epoch = detailsEpoch();
   let failed = false;
   const total = async (type: AggregateResultRecordType, paths: string[][]) => {
     const none = paths.map(() => null);
@@ -131,7 +131,7 @@ async function workoutDetails(startTime: string, endTime: string, allowed: Reado
   // Some apps, Google Health among them, write only total calories.
   const caloriesKcal = active ?? (await total('TotalCaloriesBurned', [['ENERGY_TOTAL', 'inKilocalories']]))[0];
   const details = { caloriesKcal, distanceKm, avgHeartRate, maxHeartRate, elevationGainM };
-  if (!failed && Date.now() - Date.parse(endTime) > SETTLED_AFTER_MS) detailsCache.set(key, details);
+  if (!failed && Date.now() - Date.parse(endTime) > SETTLED_AFTER_MS) rememberDetails(key, details, epoch);
   return details;
 }
 async function addDetails(exercises: ExerciseSummary[], allowed: ReadonlySet<string>) {
@@ -143,12 +143,13 @@ export async function readWorkoutDetails(exercises: ExerciseSummary[]) {
   await ready();
   return addDetails(exercises, await grantedTypes());
 }
-export function forgetWorkoutDetails() { detailsCache.clear(); }
+export function forgetWorkoutDetails() { forgetDetails(); }
 async function grantedTypes(): Promise<ReadonlySet<string>> {
   return new Set((await getGrantedPermissions()).filter(p => p.accessType === 'read').map(p => p.recordType));
 }
 
-export async function readDeviceHealth(ids: string[], start: Date, end: Date, parts: HealthParts = {}): Promise<DeviceHealthResult> {
+/** `onPart` receives each metric and the sleep sessions as soon as they are read: one slow type must not hold back the rest. */
+export async function readDeviceHealth(ids: string[], start: Date, end: Date, parts: HealthParts = {}, onPart?: OnHealthPart): Promise<DeviceHealthResult> {
   await ready();
   const allowed = await grantedTypes();
   const readMetric = async (id: string): Promise<DeviceMetric> => {
@@ -187,10 +188,14 @@ export async function readDeviceHealth(ids: string[], start: Date, end: Date, pa
     } catch (cause) { return { id, value: null, error: cause instanceof Error ? cause.message : 'Health Connect could not read this metric.' }; }
   };
   const sleepStart = new Date(Math.max(start.getTime() - 36 * 60 * 60 * 1000, end.getTime() - 30 * 24 * 60 * 60 * 1000));
-  const [metrics, workouts, sleeps] = await Promise.all([
-    Promise.all(ids.map(readMetric)),
+  const readSleep = async () => {
+    const nights = (await allRecords('SleepSession', sleepStart, end)).map(night => ({ ...night, source: night.metadata?.dataOrigin, sourceName: healthAppName(night.metadata?.dataOrigin) ?? undefined }));
+    return mergeSleepSessions(nights, start, end);
+  };
+  const [metrics, workouts, sleepSessions] = await Promise.all([
+    Promise.all(ids.map(async id => { const metric = await readMetric(id); onPart?.({ metric }); return metric; })),
     parts.workouts !== 'none' && allowed.has('ExerciseSession') ? allRecords('ExerciseSession', start, end) : [],
-    parts.sleep !== false && allowed.has('SleepSession') ? allRecords('SleepSession', sleepStart, end) : [],
+    parts.sleep !== false && allowed.has('SleepSession') ? readSleep().then(sleep => { onPart?.({ sleep }); return sleep; }) : [],
   ]);
   const exercises = workouts.sort((a, b) => b.startTime.localeCompare(a.startTime)).map((w): ExerciseSummary => {
     const app = healthAppName(w.metadata?.dataOrigin);
@@ -201,7 +206,6 @@ export async function readDeviceHealth(ids: string[], start: Date, end: Date, pa
       ...(app ? { source: w.metadata?.dataOrigin, sources: [app] } : null),
     };
   });
-  const nights = sleeps.map(night => ({ ...night, source: night.metadata?.dataOrigin, sourceName: healthAppName(night.metadata?.dataOrigin) ?? undefined }));
 
-  return { metrics, exercises: parts.workouts === 'list' ? exercises : await addDetails(exercises, allowed), sleepSessions: mergeSleepSessions(nights, start, end) };
+  return { metrics, exercises: parts.workouts === 'list' ? exercises : await addDetails(exercises, allowed), sleepSessions };
 }

@@ -27,7 +27,7 @@
     },
     "android": {
       "package": "com.francescooddo.fitty",
-      "versionCode": 11,
+      "versionCode": 12,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -70,10 +70,12 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#000000",
-          "android": {
-            "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 140,
+          "backgroundColor": "#F5F9F5",
+          "dark": {
+            "image": "./assets/images/splash-icon-dark.png",
+            "backgroundColor": "#0F1511"
           }
         }
       ],

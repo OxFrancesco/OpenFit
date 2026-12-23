@@ -2,8 +2,9 @@ import { clearStoredToken } from '@/lib/token-store';
 import { ClerkProvider } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 import { Stack, router } from 'expo-router';
-import { View } from 'react-native';
-import { Appbar, ActivityIndicator } from 'react-native-paper';
+import * as SplashScreen from 'expo-splash-screen';
+import { useEffect } from 'react';
+import { Appbar } from 'react-native-paper';
 import {
   useFonts,
   Roboto_400Regular,
@@ -16,7 +17,13 @@ import { MaterialProvider } from '@/components/material-provider';
 import { PermissionOnboarding } from '@/components/permission-onboarding';
 import { useTheme } from '@/hooks/use-theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { restoreHealthCache } from '@/lib/health-cache';
+import { healthDisk } from '@/lib/health-disk';
 
+// The start image stays until the first screen can be drawn, with the last known numbers on it.
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+SplashScreen.setOptions({ fade: true, duration: 150 });
+if (healthDisk) restoreHealthCache(healthDisk);
 void clearStoredToken().catch(() => undefined);
 
 export const unstable_settings = { initialRouteName: '(tabs)' };
@@ -38,17 +45,17 @@ function AppLayout() {
     Roboto_500Medium,
     Roboto_700Bold,
   });
+  const ready = loaded || Boolean(error);
+  useEffect(() => {
+    if (ready) SplashScreen.hide();
+  }, [ready]);
   const theme = useTheme();
   const scheme = useColorScheme();
   return (
     <MaterialProvider>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <PermissionOnboarding>
-        {!loaded && !error ? (
-          <View style={{ flex: 1, backgroundColor: theme.background, justifyContent: 'center' }}>
-            <ActivityIndicator />
-          </View>
-        ) : (
+        {!ready ? null : (
           <Stack
             screenOptions={{
               contentStyle: { backgroundColor: theme.background },

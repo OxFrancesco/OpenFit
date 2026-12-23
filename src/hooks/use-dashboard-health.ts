@@ -4,11 +4,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { registerWidgetRefresh } from '@/lib/background-refresh';
-import { loadDashboardPrefs, saveDashboardPrefs } from '@/lib/dashboard-prefs';
-import { defaultPrefs, type DashboardPrefs } from '@/lib/dashboard-prefs-core';
-import { bindSnapshotAccount, clearSnapshotCache, getCachedSnapshot, loadCachedSnapshot } from '@/lib/health-cache';
+import { loadDashboardPrefs, readDashboardPrefs, saveDashboardPrefs } from '@/lib/dashboard-prefs';
+import type { DashboardPrefs } from '@/lib/dashboard-prefs-core';
+import { bindSnapshotAccount, cachedAccount, clearSnapshotCache, getCachedSnapshot, loadCachedSnapshot, type OnPartial } from '@/lib/health-cache';
 import type { HealthSnapshot } from '@/lib/health-data';
-import { connectDeviceHealth, fetchHealthSnapshot, isHealthEnabled } from '@/lib/health-source';
+import { connectDeviceHealth, fetchHealthSnapshot, isHealthEnabled, rememberedHealthOwner } from '@/lib/health-source';
 import { SLEEP_CARD_ID } from '@/lib/metric-catalog';
 import { hasWearableRecords } from '@/lib/wearable-store';
 import { autoSync, bindWearableAccount } from '@/lib/wearable-sync';
@@ -19,21 +19,32 @@ const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : 
 const widgetIds = (prefs: DashboardPrefs) => getWidgetMetricIds(prefs, { includeConfigurable: Platform.OS === 'ios' });
 
 /** One read per period, shared by everything that asks for it within two minutes. */
-function readHealth(days: number, prefs: DashboardPrefs, force: boolean) {
+function readHealth(days: number, prefs: DashboardPrefs, force: boolean, onPartial?: OnPartial) {
   const ids = [...new Set([...prefs.rings, ...prefs.cards, ...widgetIds(prefs)])].filter((id) => id !== SLEEP_CARD_ID);
-  return loadCachedSnapshot(days, ids, () => fetchHealthSnapshot({ days, metricIds: ids, workouts: 'none' }), force);
+  return loadCachedSnapshot(days, ids, (emit) => fetchHealthSnapshot({ days, metricIds: ids, workouts: 'none' }, emit), force, onPartial);
 }
 
+/** Every shorter period can be shown from this one while it is being read. */
+const LONGEST_READ_AHEAD = 30;
+const READ_AHEAD_DELAY_MS = 1_500;
+const READ_AHEAD_AFTER_MS = 30 * 60 * 1000;
+let lastReadAhead = 0;
+
 type Sources = { userId: string | null; phone: boolean; wearables: boolean };
+
+type Shown = { key: string; snapshot: HealthSnapshot; partial: boolean; sleepKnown?: boolean };
+const EMPTY: HealthSnapshot = { metrics: [], exercises: [], sleepSessions: [], rangeLabel: '', raw: { rollups: {}, exercises: {}, sleep: {} } };
 
 /** What the Health tab shows: the user's layout, whether anything is connected, and the numbers for a period. */
 export function useDashboardHealth(days: number) {
   const { isLoaded, userId: signedInUser } = useAuth();
-  const userId = signedInUser ?? null;
-  const [prefs, setPrefs] = useState<DashboardPrefs>(defaultPrefs);
+  // Until sign-in has answered, this phone's data is shown for the account that last used it here.
+  const [remembered] = useState(() => cachedAccount() ?? rememberedHealthOwner());
+  const userId = isLoaded ? signedInUser ?? null : remembered;
+  const [prefs, setPrefs] = useState<DashboardPrefs>(readDashboardPrefs);
   /** Null until this account's connections are known. */
   const [found, setFound] = useState<Sources | null>(null);
-  const [shown, setShown] = useState<{ key: string; snapshot: HealthSnapshot } | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const request = useRef(0);
@@ -46,17 +57,46 @@ export function useDashboardHealth(days: number) {
       const id = ++request.current;
       const key = `${userId}:${days}`;
       const cached = getCachedSnapshot(days);
-      if (cached) setShown({ key, snapshot: cached.snapshot });
-      try {
-        const snapshot = await readHealth(days, layout, force);
+      if (cached) setShown({ key, snapshot: cached.snapshot, partial: false });
+      const showPart: OnPartial = (part) => {
         if (id !== request.current) return;
-        setShown({ key, snapshot });
+        setShown((current) => {
+          const before = current?.key === key ? current : null;
+          const done = new Set(part.metrics.map((metric) => metric.id));
+          return {
+            key,
+            partial: before?.partial ?? true,
+            snapshot: {
+              ...(before?.snapshot ?? EMPTY),
+              metrics: [...(before?.snapshot.metrics ?? []).filter((metric) => !done.has(metric.id)), ...part.metrics],
+              sleepSessions: part.sleepSessions ?? before?.snapshot.sleepSessions ?? [],
+            },
+            sleepKnown: Boolean(part.sleepSessions) || (before ? before.sleepKnown !== false : false),
+          };
+        });
+      };
+      try {
+        const snapshot = await readHealth(days, layout, force, showPart);
+        if (id !== request.current) return;
+        setShown({ key, snapshot, partial: false });
         setError(null);
         // Widgets always show today, whatever period is on screen.
         const today = days === 1 ? snapshot : await readHealth(1, layout, force);
-        if (id === request.current) await syncWidgets(buildWidgetData(layout, today.metrics));
+        if (id !== request.current) return;
+        await syncWidgets(buildWidgetData(layout, today.metrics));
+        // The other periods then open with numbers instead of placeholders.
+        if (days < LONGEST_READ_AHEAD && Date.now() - lastReadAhead > READ_AHEAD_AFTER_MS) {
+          setTimeout(() => {
+            if (id !== request.current) return;
+            lastReadAhead = Date.now();
+            void readHealth(LONGEST_READ_AHEAD, layout, false).catch(() => { lastReadAhead = 0; });
+          }, READ_AHEAD_DELAY_MS);
+        }
       } catch (cause) {
-        if (id === request.current) setError(errorText(cause));
+        if (id !== request.current) return;
+        // Whatever did not arrive is missing, not still loading.
+        setShown((current) => (current?.partial ? { ...current, partial: false } : current));
+        setError(errorText(cause));
       }
     },
     [days, userId]
@@ -64,7 +104,7 @@ export function useDashboardHealth(days: number) {
 
   const check = useCallback(
     async (force = false) => {
-      if (!isLoaded) return;
+      if (!isLoaded && !userId) return;
       bindSnapshotAccount(userId);
       try {
         if (userId) await bindWearableAccount(userId);
@@ -80,7 +120,7 @@ export function useDashboardHealth(days: number) {
         if (!userId) return;
         if (next.phone || next.wearables) await read(layout, force);
         // Connected accounts answer over the network, so the phone's own data never waits for them.
-        if (!(await autoSync())) return;
+        if (!isLoaded || !(await autoSync())) return;
         const after = await look();
         setFound(after.sources);
         await read(after.layout);
@@ -131,16 +171,23 @@ export function useDashboardHealth(days: number) {
     [read, ready]
   );
 
+  const key = `${userId}:${days}`;
+  const current = shown?.key === key ? shown : null;
+  // The first frame of a period, before the read above has had a chance to run.
+  const early = !current && userId && cachedAccount() === userId ? getCachedSnapshot(days)?.snapshot : null;
   return {
     userId,
-    /** False while the stored sign-in or its connections are still loading. */
-    settled: isLoaded && sources !== null,
+    /** False while the connections are still being looked up, or nobody is known to be signed in yet. */
+    settled: sources !== null && (isLoaded || ready),
     signInLoaded: isLoaded,
     ready,
     phoneConnected: Boolean(sources?.phone),
     prefs,
     savePrefs,
-    snapshot: shown?.key === `${userId}:${days}` ? shown.snapshot : null,
+    snapshot: current?.snapshot ?? early ?? null,
+    /** Metrics missing from the snapshot are still being read. */
+    partial: current?.partial ?? false,
+    sleepLoading: Boolean(current?.partial && !current.sleepKnown),
     error,
     connecting,
     connectPhone,

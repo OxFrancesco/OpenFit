@@ -48,7 +48,7 @@ export default function HealthScreen() {
   }, [health.signInLoaded]);
   const metrics = useMemo(() => new Map((snapshot?.metrics ?? []).map((metric) => [metric.id, metric])), [snapshot]);
 
-  if (!health.signInLoaded && signInSlow) {
+  if (!health.signInLoaded && signInSlow && !health.ready && !snapshot) {
     return (
       <Screen>
         <Welcome
@@ -107,6 +107,7 @@ export default function HealthScreen() {
   }
 
   const loading = !snapshot && !health.error;
+  const waiting = (id: string) => health.partial && !metrics.has(id);
   const rings: RingSlot[] = prefs.rings.map((id) => ({ metricId: id, value: metrics.get(id)?.value ?? null, goal: prefs.goals[id] ?? getDefaultGoal(id) }));
   return (
     <>
@@ -120,7 +121,7 @@ export default function HealthScreen() {
             action={{ label: 'Edit', accessibilityLabel: 'Edit activity rings', onPress: () => setEditingRing(0) }}
           />
           <View style={[styles.rings, { backgroundColor: theme.card }]}>
-            {loading ? (
+            {loading || (health.partial && prefs.rings.every(waiting)) ? (
               <Skeleton height={176} radius={Shape.medium} />
             ) : (
               <ActivityRings
@@ -141,6 +142,7 @@ export default function HealthScreen() {
             {loading
               ? prefs.cards.map((id) => <SkeletonCard key={id} />)
               : prefs.cards.map((id) => {
+                  if (id === SLEEP_CARD_ID ? health.sleepLoading : waiting(id)) return <SkeletonCard key={id} />;
                   if (id === SLEEP_CARD_ID) return <SleepCard key={id} sessions={snapshot?.sleepSessions ?? []} />;
                   const def = getMetricDef(id);
                   return def ? <MetricCard key={id} def={def} metric={metrics.get(id)} days={days} /> : null;

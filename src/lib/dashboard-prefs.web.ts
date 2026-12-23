@@ -27,6 +27,10 @@ export async function loadDashboardPrefs(): Promise<DashboardPrefs> {
   return prefs;
 }
 
+export function readDashboardPrefs(): DashboardPrefs {
+  return decodePrefs(typeof localStorage === 'undefined' ? null : localStorage.getItem(PREFS_KEY), null);
+}
+
 export async function saveDashboardPrefs(prefs: DashboardPrefs) {
   if (typeof localStorage === 'undefined') {
     return;
