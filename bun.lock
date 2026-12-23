@@ -37,7 +37,6 @@
         "expo-splash-screen": "~56.0.16",
         "expo-sqlite": "~56.0.6",
         "expo-status-bar": "~56.0.4",
-        "expo-symbols": "~56.0.7",
         "expo-system-ui": "~56.0.5",
         "expo-task-manager": "~56.0.27",
         "expo-web-browser": "~56.0.6",

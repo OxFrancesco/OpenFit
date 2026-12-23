@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
-import { router, useLocalSearchParams, useNavigation, type Href } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Chip, Dialog, HelperText, List, Portal, Searchbar, TextInput } from 'react-native-paper';
@@ -30,7 +30,7 @@ const alternativesOf = (entry: MatchedScheduleEntry) =>
   entry.alternatives.flatMap(item => { const exercise = getCatalogExercise(item.exerciseId); return exercise ? [exercise] : []; }).slice(0, 3);
 function closeScreen() {
   if (router.canGoBack()) router.back();
-  else router.replace('/fitness?section=plans' as Href);
+  else router.replace('/plans');
 }
 export function WorkoutScheduleScreen() {
   const theme = useTheme();
@@ -65,7 +65,7 @@ export function WorkoutScheduleScreen() {
       if (!active) return;
       setId(existing.id); setIsNew(false); setSchedule(existing.schedule); setDay(firstDay);
     };
-    load().catch(() => { if (active) setError('Could not load your saved schedules.'); })
+    load().catch(() => { if (active) setError('Could not load your saved plans.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [params.id, params.create, params.day]);
@@ -99,7 +99,7 @@ export function WorkoutScheduleScreen() {
       if (isNew) { await saveActiveScheduleId(id).catch(() => undefined); setIsNew(false); }
       syncWidgets();
     }
-    catch { setError('Could not save on this device. Your schedule is still open; try saving again.'); }
+    catch { setError('Could not save on this device. Your plan is still open; try saving again.'); }
     finally { setOperation('idle'); }
   };
   const pick = async () => {
@@ -125,7 +125,7 @@ export function WorkoutScheduleScreen() {
       setDay(pickPlanDay(next, null, new Date())?.day ?? scheduleDays(next)[0]);
       await persist(next);
       setAttachment(undefined); setText('');
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not read the schedule.'); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not read the plan.'); }
     finally { setOperation('idle'); }
   };
   const select = async (exercise: Exercise) => {
@@ -150,7 +150,7 @@ export function WorkoutScheduleScreen() {
       syncWidgets();
       setRemoving(false); closeScreen();
     }
-    catch { draft.current = kept; setRemoving(false); setError('Could not delete the schedule.'); }
+    catch { draft.current = kept; setRemoving(false); setError('Could not delete the plan.'); }
   };
   const entryKeys = schedule ? scheduleEntryKeys(schedule) : [];
   const finishEditing = async () => {
@@ -163,20 +163,20 @@ export function WorkoutScheduleScreen() {
     <ScrollView style={{ backgroundColor: theme.background }} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       {error ? <HelperText type="error" accessibilityRole="alert">{error}</HelperText> : null}
       {!schedule ? <>
-        <TextInput mode="outlined" label="Paste your gym schedule" multiline value={text} onChangeText={setText} disabled={busy} style={{ minHeight: 120 }} />
+        <TextInput mode="outlined" label="Paste your gym plan" multiline value={text} onChangeText={setText} disabled={busy} style={{ minHeight: 120 }} />
         <View style={styles.row}>
           <Button mode="outlined" icon="file-upload-outline" onPress={pick} disabled={busy}>Photo or PDF</Button>
           {attachment ? <Button onPress={() => setAttachment(undefined)} disabled={busy}>Remove file</Button> : null}
         </View>
         {attachment ? <ThemedText type="small">{attachment.name}</ThemedText> : null}
-        <TextInput mode="outlined" label="Translate schedule into" value={language} onChangeText={setLanguage} disabled={busy} />
+        <TextInput mode="outlined" label="Translate plan into" value={language} onChangeText={setLanguage} disabled={busy} />
         <ThemedText type="small" style={{ color: theme.textSecondary }}>Your submitted text or file is sent to OpenRouter to read and match exercises.</ThemedText>
-        <Button mode="contained" onPress={analyze} disabled={busy || (!text.trim() && !attachment) || !language.trim()} loading={operation === 'reading'}>{operation === 'reading' ? 'Reading schedule…' : 'Import schedule'}</Button>
-        <Button mode="outlined" disabled={busy} onPress={() => { setSchedule({ title: 'My schedule', sourceLanguage: language, entries: [], dayNotes: [], warnings: [] }); setDay('Workout A'); setEditing(true); }}>Build manually</Button>
+        <Button mode="contained" onPress={analyze} disabled={busy || (!text.trim() && !attachment) || !language.trim()} loading={operation === 'reading'}>{operation === 'reading' ? 'Reading plan…' : 'Import plan'}</Button>
+        <Button mode="outlined" disabled={busy} onPress={() => { setSchedule({ title: 'My plan', sourceLanguage: language, entries: [], dayNotes: [], warnings: [] }); setDay('Workout A'); setEditing(true); }}>Build manually</Button>
       </> : <>
-        {editing ? <TextInput label="Schedule name" mode="outlined" value={schedule.title} onChangeText={title => { setSchedule({ ...schedule, title }); setUnsaved(true); }} maxLength={160} /> : <ThemedText type="subtitle">{schedule.title}</ThemedText>}
+        {editing ? <TextInput label="Plan name" mode="outlined" value={schedule.title} onChangeText={title => { setSchedule({ ...schedule, title }); setUnsaved(true); }} maxLength={160} /> : <ThemedText type="subtitle">{schedule.title}</ThemedText>}
         <View style={styles.row}>
-          <Button disabled={busy} onPress={() => editing ? void finishEditing() : setEditing(true)}>{editing ? 'Done editing' : 'Edit schedule'}</Button>
+          <Button disabled={busy} onPress={() => editing ? void finishEditing() : setEditing(true)}>{editing ? 'Done editing' : 'Edit plan'}</Button>
           {unsaved && !editing && schedule.entries.length ? <Button onPress={() => persist(schedule)} disabled={busy}>Retry save</Button> : null}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.days}>
@@ -215,7 +215,7 @@ export function WorkoutScheduleScreen() {
             <TextInput mode="outlined" label="New workout day" value={newDay} onChangeText={setNewDay} maxLength={100} style={{ flex: 1 }} />
             <Button disabled={!newDay.trim() || busy} onPress={() => { setDay(newDay.trim()); setNewDay(''); }}>Add day</Button>
           </View>
-          <Button textColor={theme.error} disabled={busy} onPress={() => setRemoving(true)}>Delete schedule</Button>
+          <Button textColor={theme.error} disabled={busy} onPress={() => setRemoving(true)}>Delete plan</Button>
         </> : null}
       </>}
     </ScrollView>
@@ -231,7 +231,7 @@ export function WorkoutScheduleScreen() {
         <Dialog.Actions><Button onPress={() => setChoice(null)}>Cancel</Button></Dialog.Actions>
       </Dialog>
       <Dialog visible={removing} onDismiss={() => setRemoving(false)}>
-        <Dialog.Title>Delete this schedule?</Dialog.Title>
+        <Dialog.Title>Delete this plan?</Dialog.Title>
         <Dialog.Content><ThemedText>Your logged workouts will stay in History.</ThemedText></Dialog.Content>
         <Dialog.Actions><Button onPress={() => setRemoving(false)}>Cancel</Button><Button onPress={() => void remove()}>Delete</Button></Dialog.Actions>
       </Dialog>

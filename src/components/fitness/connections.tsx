@@ -1,16 +1,20 @@
 import { useAuth } from '@clerk/expo';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState, type ReactNode } from 'react';
-import { Alert, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Platform, StyleSheet, View } from 'react-native';
 import { Button, Dialog, List, Portal, TextInput } from 'react-native-paper';
 
 import { MaterialIcon, type MaterialIconName } from '@/components/material-icon';
 import { ThemedText } from '@/components/themed-text';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { Screen } from '@/components/ui/screen';
+import { Shape, Spacing } from '@/constants/theme';
 import { useFitnessConnections } from '@/hooks/use-fitness-connections';
 import { useTheme } from '@/hooks/use-theme';
+import { disconnectPhoneHealth } from '@/lib/clear-health-session';
+import { confirm } from '@/lib/confirm';
 import type { FitnessConnectionSummary } from '@/lib/fitness-connections-contract';
-import { healthSourceName, isHealthEnabled } from '@/lib/health-source';
+import { clearSnapshotCache } from '@/lib/health-cache';
+import { connectDeviceHealth, healthSourceName, isHealthEnabled, openHealthSettings } from '@/lib/health-source';
 import { pickActivityFiles } from '@/lib/pick-activity-files';
 import { importActivityFiles } from '@/lib/wearable-import';
 import { CLOUD_PROVIDER_IDS, CLOUD_PROVIDERS, type CloudProviderId } from '../../../shared/wearable-providers';
@@ -31,72 +35,21 @@ function lastRead(iso: string | undefined) {
   return `Updated ${new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
 }
 
-function confirm(title: string, message: string, action: string, run: () => void) {
-  if (Platform.OS === 'web') {
-    if (window.confirm(`${title}\n\n${message}`)) run();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: action, style: 'destructive', onPress: run },
-  ]);
-}
-
 export function ConnectionsScreen() {
   const theme = useTheme();
   const { isLoaded, isSignedIn } = useAuth();
   const connections = useFitnessConnections(Boolean(isSignedIn), isLoaded);
-  const [healthOn, setHealthOn] = useState<boolean | null>(null);
   const [keyProvider, setKeyProvider] = useState<CloudProviderId | null>(null);
-
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      isHealthEnabled()
-        .then((enabled) => active && setHealthOn(enabled))
-        .catch(() => active && setHealthOn(false));
-      return () => {
-        active = false;
-      };
-    }, [])
-  );
 
   const byId = new Map(connections.connections.map((item) => [item.provider, item]));
   const usable = CLOUD_PROVIDER_IDS.filter((id) => byId.has(id) && byId.get(id)?.state !== 'unavailable');
   const waiting = connections.connections.length ? CLOUD_PROVIDER_IDS.filter((id) => !usable.includes(id)) : [];
-  const setup = waiting.filter((id) => CLOUD_PROVIDERS[id].access !== 'approval');
-  const approval = waiting.filter((id) => CLOUD_PROVIDERS[id].access === 'approval');
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentInsetAdjustmentBehavior="automatic"
-      showsVerticalScrollIndicator={false}
-      contentContainerStyle={styles.scroll}
-    >
-      <View style={styles.container}>
-        {Platform.OS !== 'web' ? (
-          <Card
-            icon="monitor-heart"
-            title={healthSourceName}
-            detail={`The simplest way to add most watches and rings: ${BRANDS}. Turn on ${healthSourceName} in the brand's own app.`}
-            status={healthOn === null ? undefined : healthOn ? 'Connected' : 'Not connected'}
-          >
-            <Button mode={healthOn ? 'outlined' : 'contained'} onPress={() => router.push(healthOn ? '/settings' : '/')}>
-              {healthOn ? 'Manage' : 'Connect'}
-            </Button>
-          </Card>
-        ) : null}
-        {Platform.OS !== 'web' ? (
-          <Card icon="favorite" title="Live heart rate" detail="Chest straps, armbands and watches that broadcast over Bluetooth.">
-            <Button mode="outlined" onPress={() => router.push('/heart-rate')}>
-              Open
-            </Button>
-          </Card>
-        ) : null}
-        <FileImport />
-
-        <Heading title="Connected accounts" />
+    <Screen>
+      <View style={styles.list}>
+        {Platform.OS !== 'web' ? <PhoneHealth /> : null}
+        <Heading title="Accounts" />
         {connections.error ? (
           <ThemedText selectable accessibilityRole="alert" style={{ color: theme.error }}>
             {connections.error}
@@ -155,8 +108,10 @@ export function ConnectionsScreen() {
           />
         ))}
 
-        <Waiting title="Not set up on this server" ids={setup} detail="Built, but the server owner still has to register OpenFit with the brand." />
-        <Waiting title="Needs partner approval" ids={approval} detail="The company decides who gets access." />
+        <Heading title="Workout files" />
+        <FileImport />
+
+        <Waiting ids={waiting} />
       </View>
       {keyProvider ? (
         <KeyDialog
@@ -169,7 +124,74 @@ export function ConnectionsScreen() {
           }}
         />
       ) : null}
-    </ScrollView>
+    </Screen>
+  );
+}
+
+/** The only place that connects, changes or disconnects the phone's health store. */
+function PhoneHealth() {
+  const { userId } = useAuth();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      // Permissions may have been changed in the health app in the meantime.
+      isHealthEnabled()
+        .then((enabled) => active && setOn(enabled))
+        .catch(() => active && setOn(false));
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
+
+  async function run(task: () => Promise<string | null>) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      setMessage(await task());
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      clearSnapshotCache();
+      setOn(await isHealthEnabled().catch(() => false));
+      setBusy(false);
+    }
+  }
+  const connect = () => run(async () => {
+    await connectDeviceHealth();
+    return `Connected. If something is missing, check what ${healthSourceName} lets OpenFit read.`;
+  });
+
+  return (
+    <Card
+      icon="monitor-heart"
+      title={healthSourceName}
+      detail={`The simplest way to add most watches and rings: ${BRANDS}. Turn on ${healthSourceName} in the brand's own app.`}
+      status={on ? 'Connected' : undefined}
+      footer={message ? <ThemedText type="small" accessibilityRole="alert">{message}</ThemedText> : null}
+    >
+      {on ? (
+        <>
+          <Button disabled={busy} onPress={() => void run(async () => { await disconnectPhoneHealth(); return null; })}>
+            Disconnect
+          </Button>
+          <Button disabled={busy} onPress={() => void run(async () => { await openHealthSettings(); return null; })}>
+            Permissions
+          </Button>
+          <Button mode="contained-tonal" loading={busy} disabled={busy} onPress={() => void connect()}>
+            Add data
+          </Button>
+        </>
+      ) : (
+        <Button mode="contained" loading={busy} disabled={busy || on === null} onPress={() => (userId ? void connect() : router.push('/account'))}>
+          {userId ? 'Connect' : 'Sign in to connect'}
+        </Button>
+      )}
+    </Card>
   );
 }
 
@@ -191,7 +213,7 @@ function FileImport() {
       if (result.imported && result.first && result.last) {
         const [first, last] = [shortDate(result.first), shortDate(result.last)];
         setMessage(
-          `Imported ${result.imported} ${result.imported === 1 ? 'workout' : 'workouts'}, ${first === last ? first : `${first} to ${last}`}. Find them in Workouts, History.`
+          `Imported ${result.imported} ${result.imported === 1 ? 'workout' : 'workouts'}, ${first === last ? first : `${first} to ${last}`}. Find them in History.`
         );
       } else setMessage('No workouts were imported.');
     } catch (cause) {
@@ -204,8 +226,8 @@ function FileImport() {
   return (
     <Card
       icon="upload-file"
-      title="Workout files"
-      detail="FIT, TCX or GPX exported from any brand, also gzipped or in a ZIP. Files are read on this device and not uploaded."
+      title="Import FIT, TCX or GPX"
+      detail="Exported from any brand, also gzipped or in a ZIP. Files are read on this device and not uploaded."
       footer={
         message ? (
           <View accessibilityLiveRegion="polite" style={{ gap: Spacing.one }}>
@@ -279,33 +301,24 @@ function ProviderCard({
   );
 }
 
-function Waiting({ title, detail, ids }: { title: string; detail: string; ids: CloudProviderId[] }) {
+/** One place for every brand that cannot be connected here yet, with the reason for each. */
+function Waiting({ ids }: { ids: CloudProviderId[] }) {
   const theme = useTheme();
   if (!ids.length) return null;
   return (
     <List.Accordion
-      title={title}
+      title="Not available yet"
+      titleStyle={{ color: theme.text }}
       description={ids.map((id) => CLOUD_PROVIDERS[id].name).join(', ')}
-      style={{ backgroundColor: theme.surfaceContainer, borderRadius: 24 }}
+      style={[styles.accordion, { backgroundColor: theme.card }]}
     >
       <View style={styles.waiting}>
-        <ThemedText type="small" themeColor="textSecondary">
-          {detail}
-        </ThemedText>
         {ids.map((id) => (
-          <View key={id} style={styles.waitingRow}>
-            <View style={styles.flex}>
-              <ThemedText type="smallBold">{CLOUD_PROVIDERS[id].name}</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {CLOUD_PROVIDERS[id].imports || CLOUD_PROVIDERS[id].note}
-              </ThemedText>
-            </View>
-            <Button
-              accessibilityLabel={`${CLOUD_PROVIDERS[id].name} developer information`}
-              onPress={() => void Linking.openURL(CLOUD_PROVIDERS[id].infoUrl)}
-            >
-              Details
-            </Button>
+          <View key={id} style={styles.flex}>
+            <ThemedText type="smallBold">{CLOUD_PROVIDERS[id].name}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {CLOUD_PROVIDERS[id].access === 'approval' ? CLOUD_PROVIDERS[id].note : 'This OpenFit server has not been registered with the brand.'}
+            </ThemedText>
           </View>
         ))}
       </View>
@@ -415,14 +428,13 @@ function Card({
 }
 
 const styles = StyleSheet.create({
-  scroll: { alignItems: 'center', paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.six },
-  container: { width: '100%', maxWidth: MaxContentWidth, gap: Spacing.two },
-  card: { borderRadius: 24, borderCurve: 'continuous', padding: Spacing.three, gap: Spacing.two },
+  list: { gap: Spacing.two },
+  accordion: { borderRadius: Shape.large, marginTop: Spacing.three },
+  card: { borderRadius: Shape.large, borderCurve: 'continuous', padding: Spacing.three, gap: Spacing.two },
   row: { flexDirection: 'row', gap: Spacing.three },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   flex: { flex: 1, minWidth: 0, gap: Spacing.half },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: Spacing.two },
   start: { alignSelf: 'flex-start' },
   waiting: { padding: Spacing.three, gap: Spacing.three },
-  waitingRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
 });

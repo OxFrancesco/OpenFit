@@ -1,12 +1,9 @@
-import { StyleSheet, View } from 'react-native';
-import { CardPager } from './card-pager';
+import { MetricTile } from './metric-tile';
 import { ThemedText } from './themed-text';
-import { MetricCardMinHeight, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
 import type { SleepSummary } from '@/lib/health-data';
+import { SLEEP_CARD } from '@/lib/metric-catalog';
 
 export function SleepCard({ sessions }: { sessions: SleepSummary[] }) {
-  const theme = useTheme();
   const pages = sessions.length
     ? sessions.map((session) => ({
         id: session.id,
@@ -20,19 +17,7 @@ export function SleepCard({ sessions }: { sessions: SleepSummary[] }) {
       }))
     : [{ id: 'empty', value: <ThemedText type="metric">--</ThemedText> }];
   const sources = [...new Set(sessions.flatMap((session) => session.sources ?? []))];
-  return (
-    <View style={[styles.card, { backgroundColor: theme.card }]}>
-      <ThemedText type="caption" style={{ color: theme.textSecondary }}>
-        Sleep
-      </ThemedText>
-      <CardPager key={pages.map((page) => page.id).join(',')} pages={pages} label="sleep session" />
-      {sources.length ? (
-        <ThemedText type="caption" style={{ color: theme.textSecondary }} numberOfLines={1} accessibilityLabel={`From ${sources.join(' and ')}`}>
-          {sources.join(', ')}
-        </ThemedText>
-      ) : null}
-    </View>
-  );
+  return <MetricTile label="Sleep" icon={SLEEP_CARD.icon} glyph={SLEEP_CARD.glyph} pages={pages} pagerLabel="sleep session" sources={sources} />;
 }
 
 function formatSleepDuration(session: SleepSummary) {
@@ -62,16 +47,3 @@ function formatDate(value: string) {
     day: 'numeric',
   });
 }
-
-const styles = StyleSheet.create({
-  card: {
-    flex: 1,
-    minWidth: 140,
-    minHeight: MetricCardMinHeight,
-    borderRadius: 24,
-    borderCurve: 'continuous',
-    padding: Spacing.three,
-    justifyContent: 'space-between',
-    gap: Spacing.one,
-  },
-});

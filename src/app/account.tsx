@@ -171,16 +171,6 @@ export default function AccountScreen() {
                 Workouts remain on this device after you sign out.
               </ThemedText>
               <Button
-                mode="contained"
-                onPress={() => router.replace('/fitness')}
-                contentStyle={{ minHeight: 56 }}
-              >
-                Go to workouts
-              </Button>
-              <Button mode="outlined" onPress={() => router.replace('/')} loading={busy} disabled={busy}>
-                Go to health
-              </Button>
-              <Button
                 mode="outlined"
                 loading={busy}
                 disabled={busy}

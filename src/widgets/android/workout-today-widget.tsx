@@ -314,11 +314,11 @@ export function WorkoutTodayWidget({ plan, width = 320, height = 160 }: WorkoutT
 
   if (!plan.template || !plan.day) {
     return (
-      <Frame uri={CREATE_SCHEDULE_URI} label="Add a schedule" compact={compact} centered>
+      <Frame uri={CREATE_SCHEDULE_URI} label="Add a plan" compact={compact} centered>
         <FlexWidget style={{ width: "match_parent", flexDirection: "row", alignItems: "center" }}>
           <FlexWidget style={{ flex: 1 }}>
             <TextWidget
-              text="Add a schedule"
+              text="Add a plan"
               maxLines={2}
               style={{ width: "match_parent", fontSize: compact ? 16 : 18, fontWeight: "bold", color: TEXT }}
             />

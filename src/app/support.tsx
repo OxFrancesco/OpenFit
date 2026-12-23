@@ -37,10 +37,10 @@ export default function SupportScreen() {
           if it is a watch.
         </LegalBullet>
         <LegalBullet>
-          Change phones: save a backup in Settings, then restore it on the new phone. Connected accounts have to be connected again.
+          Change phones: save a backup under Settings, Backup and export, then restore it on the new phone. Connected accounts have to be connected again.
         </LegalBullet>
         <LegalBullet>
-          Disconnect: use Settings for Apple Health or Health Connect, and Wearables and apps for accounts. If a company does not
+          Disconnect: everything is under Settings, Wearables and apps. If a company does not
           confirm that access ended, remove OpenFit in its own settings, then choose Remove from OpenFit.
         </LegalBullet>
         <LegalBullet>

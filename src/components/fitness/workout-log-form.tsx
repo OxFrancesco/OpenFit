@@ -376,7 +376,7 @@ export function WorkoutLogForm() {
                     { value: 'kg', label: 'kg' },
                     { value: 'lb', label: 'lb' },
                   ]}
-                  style={{ width: 144 }}
+                  style={{ width: 152 }}
                 />
               </View>
               <DayStepper day={day} onChange={setDay} />

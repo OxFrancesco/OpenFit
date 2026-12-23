@@ -44,6 +44,6 @@ export function serializeScheduleLibrary(library: ScheduleLibraryFile) {
 export function upsertScheduleTemplate(library: ScheduleTemplate[], id: string, schedule: WorkoutSchedule) {
   const template = scheduleTemplateSchema.parse({ id, schedule });
   const next = [template, ...library.filter(item => item.id !== id)];
-  if (next.length > MAX_SAVED_SCHEDULES) throw new Error(`You can save up to ${MAX_SAVED_SCHEDULES} schedules. Delete one first.`);
+  if (next.length > MAX_SAVED_SCHEDULES) throw new Error(`You can save up to ${MAX_SAVED_SCHEDULES} plans. Delete one first.`);
   return next;
 }

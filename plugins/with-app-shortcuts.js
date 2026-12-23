@@ -19,14 +19,14 @@ const SHORTCUTS = [
     id: 'today',
     long: "Today's workout",
     short: 'Today',
-    path: 'fitness?section=today',
+    path: 'fitness',
     icon: FITNESS_CENTER,
   },
   {
     id: 'history',
     long: 'Training history',
     short: 'History',
-    path: 'fitness?section=history',
+    path: 'history',
     icon: CALENDAR_MONTH,
   },
 ];

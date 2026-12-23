@@ -23,7 +23,7 @@ export function ScheduleLibrary() {
         setActiveId(items.some(item => item.id === storedId) ? storedId : items[0]?.id ?? null);
         setError('');
       })
-      .catch(() => { if (active) setError('Could not load saved schedules.'); });
+      .catch(() => { if (active) setError('Could not load your saved plans.'); });
     return () => { active = false; };
   }, []));
   const follow = async (id: string) => {
@@ -40,7 +40,7 @@ export function ScheduleLibrary() {
     }
   };
   const newSchedule = <Button mode={templates.length ? 'outlined' : 'contained'} icon="plus" contentStyle={{ minHeight: 48 }}
-    onPress={() => router.push('/workout-schedule?create=1' as Href)}>New schedule</Button>;
+    onPress={() => router.push('/workout-schedule?create=1' as Href)}>New plan</Button>;
   return <View style={{ gap: 16 }}>
     {templates.length ? null : newSchedule}
     {error ? <HelperText type="error" accessibilityRole="alert">{error}</HelperText> : null}

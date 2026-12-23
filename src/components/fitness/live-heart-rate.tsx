@@ -96,7 +96,7 @@ export function LiveHeartRate() {
       await persist();
       latest.current = { ...latest.current, recording: null };
       clearSnapshotCache();
-      router.replace({ pathname: '/fitness', params: { section: 'history' } });
+      router.dismissTo('/history');
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
       setSaving(false);

@@ -373,7 +373,7 @@ export function TodayPlanSection() {
     try {
       const library = await loadScheduleLibrary();
       const template = library.find((item) => item.id === plan.template?.id);
-      if (!template) throw new Error('This schedule was removed.');
+      if (!template) throw new Error('This plan was removed.');
       const schedule = {
         ...template.schedule,
         entries: template.schedule.entries.map((entry, index) =>
@@ -441,10 +441,7 @@ export function TodayPlanSection() {
       <View style={styles.section}>
         <ThemedText style={{ color: theme.textSecondary }}>Import your gym plan from a photo or PDF, or build one.</ThemedText>
         <Button mode="contained" icon="plus" onPress={() => router.push(href('/workout-schedule', { create: '1' }))}>
-          Add a schedule
-        </Button>
-        <Button mode="outlined" onPress={() => router.setParams({ section: 'exercises' })}>
-          Log an exercise without a plan
+          Add a plan
         </Button>
         {snackbar}
       </View>
@@ -618,7 +615,7 @@ function WeekDay({ day }: { day: WeekStripDay }) {
       accessibilityRole={openable ? 'button' : 'text'}
       accessibilityLabel={label}
       accessibilityHint={openable ? 'Opens this day in History' : undefined}
-      onPress={() => router.setParams({ section: 'history', date: day.date })}
+      onPress={() => router.navigate(href('/history', { date: day.date }))}
       style={({ pressed }) => [styles.weekDay, day.future && styles.future, pressed && styles.pressed]}
     >
       <ThemedText type="caption" style={{ color: theme.textSecondary }}>

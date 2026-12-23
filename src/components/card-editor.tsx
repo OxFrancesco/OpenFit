@@ -56,7 +56,7 @@ export function CardEditor({
         <Pressable style={[styles.sheet, { backgroundColor: theme.card }]}>
           <View style={styles.sheetHeader}>
             <View>
-              <ThemedText type="subtitle">Cards</ThemedText>
+              <ThemedText type="subtitle">Metrics</ThemedText>
 
             </View>
             <Button onPress={onClose} contentStyle={{ minHeight: 48 }}>Done</Button>

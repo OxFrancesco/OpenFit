@@ -1,25 +1,27 @@
 import * as Haptics from 'expo-haptics';
-import { router, useFocusEffect, type Href } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
-import { Button, Chip, IconButton } from 'react-native-paper';
+import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
+import { Button, IconButton } from 'react-native-paper';
 import Animated, {
   Easing,
   FadeIn,
-  FadeOut,
   LayoutAnimationConfig,
-  LinearTransition,
   useReducedMotion,
 } from 'react-native-reanimated';
 
-import { ActivityRow } from '@/components/fitness/device-workouts';
+import { EntryRow, workoutText } from '@/components/fitness/entry-row';
 import { LiftSparkline } from '@/components/fitness/lift-sparkline';
 import { TrainingHeatmap } from '@/components/fitness/training-heatmap';
 import { Skeleton } from '@/components/loading';
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
-import { useDeviceWorkouts } from '@/hooks/use-device-workouts';
+import { ErrorNotice } from '@/components/ui/error-notice';
+import { Screen } from '@/components/ui/screen';
+import { SectionHeader } from '@/components/ui/section-header';
+import { Shape, Spacing } from '@/constants/theme';
+import { useDeviceWorkouts, useWorkoutDetails } from '@/hooks/use-device-workouts';
 import { useTheme } from '@/hooks/use-theme';
+import { confirm } from '@/lib/confirm';
 import { getCatalogExercise } from '@/lib/exercise-catalog';
 import { clearSnapshotCache } from '@/lib/health-cache';
 import {
@@ -64,7 +66,7 @@ const SPARK_SESSIONS = 12;
 /** The longest period Health Connect lets an app read. Imported records reach further back. */
 const DEVICE_WORKOUT_DAYS = 30;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
-const RADIUS = 16;
+const RADIUS = Shape.large;
 const KIND_LABELS: Record<ScheduleCheckin['kind'], string> = {
   strength: 'Strength',
   cardio: 'Cardio',
@@ -73,10 +75,7 @@ const KIND_LABELS: Record<ScheduleCheckin['kind'], string> = {
 };
 const wholeNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-const EASE_IN_OUT = Easing.bezier(0.77, 0, 0.175, 1);
 const fadeIn = (duration: number) => FadeIn.duration(duration).easing(EASE_OUT);
-const rowExit = FadeOut.duration(150).easing(EASE_OUT);
-const rowLayout = LinearTransition.duration(200).easing(EASE_IN_OUT);
 
 type HistoryData = {
   logs: WorkoutLog[];
@@ -116,28 +115,7 @@ async function loadHistory(): Promise<HistoryData> {
   return { logs, checkins, imported, streak, everActive, priorBestKg, now };
 }
 
-function errorMessage(cause: unknown) {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
-function confirmDelete(title: string, onConfirm: () => void) {
-  if (process.env.EXPO_OS === 'web') {
-    if (typeof window !== 'undefined' && window.confirm(title)) onConfirm();
-    return;
-  }
-  Alert.alert(title, 'This removes the entry from this device.', [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Delete', style: 'destructive', onPress: onConfirm },
-  ]);
-}
-
-function showDeleteError(cause: unknown) {
-  if (process.env.EXPO_OS === 'web') {
-    if (typeof window !== 'undefined') window.alert(`Could not delete the entry. ${errorMessage(cause)}`);
-    return;
-  }
-  Alert.alert('Could not delete entry', errorMessage(cause));
-}
+const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 function formatDayTitle(key: string, now: Date) {
   const date = dateFromKey(key);
@@ -154,16 +132,24 @@ function formatShortDay(key: string) {
 }
 
 /** Habit-style history: streak, calendar heatmap, day detail, lift progression. */
-export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => void; initialDate?: string }) {
+const NO_ACTIVITIES: ExerciseSummary[] = [];
+
+export function TrainingHistory() {
+  const { date: initialDate } = useLocalSearchParams<{ date?: string }>();
   const theme = useTheme();
   const reduced = useReducedMotion();
-  const { state: device, refresh: refreshDevice } = useDeviceWorkouts(DEVICE_WORKOUT_DAYS);
+  const { workouts: deviceWorkouts, error: deviceMessage, refresh: refreshDevice } = useDeviceWorkouts(DEVICE_WORKOUT_DAYS);
   const [data, setData] = useState<HistoryData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requestedDate = initialDate && DATE_KEY.test(initialDate) ? initialDate : null;
   const [selected, setSelected] = useState<string | null>(requestedDate);
   const [seenRequest, setSeenRequest] = useState(requestedDate);
   const request = useRef(0);
+
+  // Forget the link once used, so the same day can be opened again later.
+  useEffect(() => {
+    if (requestedDate) router.setParams({ date: undefined });
+  }, [requestedDate]);
 
   if (requestedDate !== seenRequest) {
     setSeenRequest(requestedDate);
@@ -185,10 +171,16 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
   useFocusEffect(
     useCallback(() => {
       void reload();
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state !== 'active') return;
+        void reload();
+        void refreshDevice();
+      });
       return () => {
+        subscription.remove();
         request.current += 1;
       };
-    }, [reload])
+    }, [refreshDevice, reload])
   );
 
   const days = useMemo(
@@ -197,10 +189,10 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
         ? summarizeDays(
             data.logs,
             data.checkins,
-            dedupeExercises([...('workouts' in device ? device.workouts : []), ...data.imported])
+            dedupeExercises([...deviceWorkouts, ...data.imported])
           )
         : new Map<string, DaySummary>(),
-    [data, device]
+    [data, deviceWorkouts]
   );
   const activeKeys = useMemo(() => [...days.keys()].sort(), [days]);
   const records = useMemo(() => (data ? personalRecordLogIds(data.logs, data.priorBestKg) : new Set<string>()), [data]);
@@ -232,76 +224,58 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
 
   const remove = useCallback(
     (title: string, run: () => Promise<void>) =>
-      confirmDelete(title, () => {
+      confirm(title, 'This removes the entry from this device.', 'Delete', () => {
         if (process.env.EXPO_OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         // Stay on this day even when its last entry goes away.
         setSelected((current) => current ?? selectedDate);
         void (async () => {
+          let failure = '';
           try {
             await run();
             syncTrainingWidgets().catch(() => {});
           } catch (cause) {
-            showDeleteError(cause);
+            failure = `Could not delete the entry. ${errorMessage(cause)}`;
           }
           await reload();
-          refreshDevice();
+          await refreshDevice(true);
+          if (failure) setError(failure);
         })();
       }),
     [refreshDevice, reload, selectedDate]
   );
 
+  const summary = selectedDate ? days.get(selectedDate) : undefined;
+  const activities = useWorkoutDetails(summary?.activities ?? NO_ACTIVITIES);
+  const refreshAll = () => Promise.all([reload(), refreshDevice(true)]);
+
   if (!data) {
-    return error ? (
-      <View style={styles.root}>
-        <ThemedText selectable type="small" style={{ color: theme.error }}>
-          {error}
-        </ThemedText>
-        <Button mode="outlined" onPress={() => void reload()} style={styles.selfStart}>
-          Try again
-        </Button>
-      </View>
-    ) : (
-      <HistorySkeleton />
-    );
+    return <Screen>{error ? <ErrorNotice message={error} onRetry={() => void reload()} /> : <HistorySkeleton />}</Screen>;
   }
 
-  const deviceError =
-    device.kind === 'error' ? (
-      <ThemedText selectable type="small" style={{ color: theme.error }}>
-        {device.message}
-      </ThemedText>
-    ) : null;
-
+  const notice = error ?? deviceMessage;
   if (!data.everActive && !days.size) {
     return (
-      <Animated.View entering={reduced ? undefined : fadeIn(180)} style={styles.root}>
+      <Screen onRefresh={refreshAll}>
+        {notice ? <ErrorNotice message={notice} /> : null}
         <View style={[styles.empty, { backgroundColor: theme.card }]}>
-          <ThemedText type="smallBold">No workouts yet</ThemedText>
-          <ThemedText type="small" style={{ color: theme.textSecondary }}>
+          <ThemedText type="subtitle">No workouts yet</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary" style={styles.centered}>
             Log an exercise, or bring in workouts from a watch or a file.
           </ThemedText>
-          <Button mode="contained" onPress={onBrowse}>
-            Browse exercises
+          <Button mode="contained" onPress={() => router.push('/exercises')}>
+            Log an exercise
           </Button>
           <Button onPress={() => router.push('/connections')}>Add a wearable or file</Button>
         </View>
-        {deviceError}
-      </Animated.View>
+      </Screen>
     );
   }
 
-  const summary = selectedDate ? days.get(selectedDate) : undefined;
-
   return (
-    // Row exits are for deletes only; leaving the section must not leave fading rows behind.
-    <LayoutAnimationConfig skipExiting>
-      <Animated.View entering={reduced ? undefined : fadeIn(180)} style={styles.root}>
-        {error ? (
-          <ThemedText selectable type="small" style={{ color: theme.error }}>
-            {error}
-          </ThemedText>
-        ) : null}
-
+    <Screen onRefresh={refreshAll}>
+      {/* Row exits are for deletes only; leaving the screen must not leave fading rows behind. */}
+      <LayoutAnimationConfig skipExiting>
+        {notice ? <ErrorNotice message={notice} /> : null}
         <StatTiles streak={data.streak} weekVolumeKg={weekVolumeKg} />
 
         <View style={[styles.card, { backgroundColor: theme.card }]}>
@@ -346,41 +320,46 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
                   compact
                   icon="plus"
                   contentStyle={styles.textButton}
-                  onPress={() => router.setParams({ section: 'exercises', date: selectedDate })}
+                  onPress={() => router.push(`/exercises?date=${selectedDate}` as Href)}
                 >
                   Add to this day
                 </Button>
               ) : null}
               <LayoutAnimationConfig key={selectedDate} skipExiting>
                 <Animated.View entering={reduced ? undefined : fadeIn(140)} style={styles.dayRows}>
-                  {summary?.logs.map((log) => (
-                    <LogRow
-                      key={log.id}
-                      log={log}
-                      record={records.has(log.id)}
-                      reduced={reduced}
-                      onDelete={(name) => remove(`Delete ${name}?`, () => deleteWorkoutLog(log.id))}
-                    />
-                  ))}
+                  {summary?.logs.map((log) => {
+                    const name = getCatalogExercise(log.exerciseId)?.name ?? 'Exercise';
+                    return (
+                      <EntryRow
+                        key={log.id}
+                        title={name}
+                        badge={records.has(log.id) ? 'PR' : undefined}
+                        detail={`${log.sets} × ${log.reps}${log.weightKg > 0 ? ` · ${formatWeight(log.weightKg, log.enteredUnit)}` : ''}`}
+                        note={log.notes || undefined}
+                        onPress={() => router.push({ pathname: '/log-workout', params: { logId: log.id, exerciseId: log.exerciseId } } as Href)}
+                        onDelete={() => remove(`Delete ${name}?`, () => deleteWorkoutLog(log.id))}
+                      />
+                    );
+                  })}
                   {summary?.checkins.map((checkin) => (
-                    <CheckinRow
+                    <EntryRow
                       key={checkin.id}
-                      checkin={checkin}
-                      reduced={reduced}
+                      title={checkin.name}
+                      detail={KIND_LABELS[checkin.kind]}
                       onDelete={() => remove(`Delete ${checkin.name}?`, () => deleteCheckin(checkin.id))}
                     />
                   ))}
-                  {summary?.activities.map((activity) => {
-                    const separator = activity.id.indexOf(':');
+                  {activities.map((activity) => {
                     const source = activity.source ?? '';
+                    const local = isLocalSource(source) && activity.id.startsWith(`${source}:`);
                     return (
-                      <ActivityRow
+                      <EntryRow
                         key={activity.id}
-                        workout={activity}
+                        {...workoutText(activity)}
                         onDelete={
-                          isLocalSource(source) && activity.id.startsWith(`${source}:`)
+                          local
                             ? () => remove(`Delete ${activity.name}?`, async () => {
-                                await deleteWearableRecord(source, 'activity', activity.id.slice(separator + 1));
+                                await deleteWearableRecord(source, 'activity', activity.id.slice(source.length + 1));
                                 clearSnapshotCache();
                               })
                             : undefined
@@ -398,7 +377,7 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
                           mode="text"
                           compact
                           contentStyle={styles.textButton}
-                          onPress={() => router.setParams({ section: 'today' })}
+                          onPress={() => router.navigate('/fitness')}
                         >
                           Open today&apos;s plan
                         </Button>
@@ -413,9 +392,7 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
 
         {lifts.length ? (
           <View style={styles.section}>
-            <ThemedText type="smallBold" accessibilityRole="header">
-              Lifts
-            </ThemedText>
+            <SectionHeader title="Lifts" />
             <View style={styles.list}>
               {lifts.map((lift) => (
                 <LiftRow key={lift.exerciseId} lift={lift} />
@@ -424,9 +401,8 @@ export function TrainingHistory({ onBrowse, initialDate }: { onBrowse: () => voi
           </View>
         ) : null}
 
-        {deviceError}
-      </Animated.View>
-    </LayoutAnimationConfig>
+      </LayoutAnimationConfig>
+    </Screen>
   );
 }
 
@@ -504,114 +480,6 @@ function DayMeta({ summary }: { summary: DaySummary | undefined }) {
     <ThemedText type="caption" numberOfLines={1} style={[styles.centered, { color: theme.textSecondary }]}>
       {parts.join(' · ')}
     </ThemedText>
-  );
-}
-
-function LogRow({
-  log,
-  record,
-  reduced,
-  onDelete,
-}: {
-  log: WorkoutLog;
-  record: boolean;
-  reduced: boolean;
-  onDelete: (name: string) => void;
-}) {
-  const theme = useTheme();
-  const name = getCatalogExercise(log.exerciseId)?.name ?? 'Exercise';
-  const weight = log.weightKg > 0 ? formatWeight(log.weightKg, log.enteredUnit) : null;
-  const detail = `${log.sets} × ${log.reps}${weight ? ` · ${weight}` : ''}`;
-
-  return (
-    <Animated.View
-      exiting={reduced ? undefined : rowExit}
-      layout={reduced ? undefined : rowLayout}
-      style={[styles.row, { backgroundColor: theme.surfaceContainerHigh }]}
-    >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${name}, ${log.sets} sets of ${log.reps}${weight ? ` at ${weight}` : ''}${record ? ', personal record' : ''}`}
-        accessibilityHint="Opens the entry to edit"
-        android_ripple={{ color: theme.separator }}
-        onPress={() =>
-          router.push({
-            pathname: '/log-workout',
-            params: { logId: log.id, exerciseId: log.exerciseId },
-          } as Href)
-        }
-        style={({ pressed }) => [styles.rowMain, pressed && process.env.EXPO_OS !== 'android' && styles.pressed]}
-      >
-        <View style={styles.flex}>
-          <View style={styles.nameLine}>
-            <ThemedText type="smallBold" numberOfLines={1} style={styles.shrink}>
-              {name}
-            </ThemedText>
-            {record ? (
-              <Chip
-                compact
-                style={[styles.recordChip, { backgroundColor: theme.tertiaryContainer }]}
-                textStyle={[styles.recordText, { color: theme.onTertiaryContainer }]}
-              >
-                PR
-              </Chip>
-            ) : null}
-          </View>
-          <ThemedText type="small" style={[styles.tabular, { color: theme.textSecondary }]} numberOfLines={1}>
-            {detail}
-          </ThemedText>
-          {log.notes ? (
-            <ThemedText type="caption" style={{ color: theme.textSecondary }} numberOfLines={2}>
-              {log.notes}
-            </ThemedText>
-          ) : null}
-        </View>
-      </Pressable>
-      <IconButton
-        icon="delete-outline"
-        iconColor={theme.textSecondary}
-        onPress={() => onDelete(name)}
-        accessibilityLabel={`Delete ${name}`}
-        style={styles.iconButton}
-      />
-    </Animated.View>
-  );
-}
-
-function CheckinRow({
-  checkin,
-  reduced,
-  onDelete,
-}: {
-  checkin: ScheduleCheckin;
-  reduced: boolean;
-  onDelete: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Animated.View
-      exiting={reduced ? undefined : rowExit}
-      layout={reduced ? undefined : rowLayout}
-      style={[styles.row, { backgroundColor: theme.surfaceContainerHigh }]}
-    >
-      <View accessible accessibilityLabel={`${checkin.name}, ${KIND_LABELS[checkin.kind]}`} style={styles.rowMain}>
-        <View style={styles.flex}>
-          <ThemedText type="smallBold" numberOfLines={1}>
-            {checkin.name}
-          </ThemedText>
-          <ThemedText type="small" style={{ color: theme.textSecondary }} numberOfLines={1}>
-            {KIND_LABELS[checkin.kind]}
-          </ThemedText>
-        </View>
-      </View>
-      <IconButton
-        icon="delete-outline"
-        iconColor={theme.textSecondary}
-        onPress={onDelete}
-        accessibilityLabel={`Delete ${checkin.name}`}
-        style={styles.iconButton}
-      />
-    </Animated.View>
   );
 }
 
@@ -716,36 +584,6 @@ const styles = StyleSheet.create({
   dayRows: {
     gap: Spacing.one,
     paddingBottom: Spacing.two,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    overflow: 'hidden',
-  },
-  rowMain: {
-    flex: 1,
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingLeft: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  nameLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-  },
-  recordChip: {
-    borderRadius: 8,
-  },
-  recordText: {
-    fontSize: 11,
-    lineHeight: 14,
-    marginVertical: 2,
-    marginHorizontal: Spacing.two,
   },
   nothing: {
     minHeight: 56,

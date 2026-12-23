@@ -10,7 +10,7 @@ Health data stays on your device. The server holds only encrypted access to the 
 
 ## Wearables
 
-The quickest route for most devices is **Health Connect** on Android or **Apple Health** on iPhone: turn on sync in the brand's own app, then allow OpenFit to read it. Open **Workouts → watch icon** for everything else.
+The quickest route for most devices is **Health Connect** on Android or **Apple Health** on iPhone: turn on sync in the brand's own app, then allow OpenFit to read it. Open **Settings → Wearables and apps** for everything else.
 
 ### What works and how it was checked
 
@@ -134,7 +134,7 @@ Android shows up to 30 days, iPhone and web up to 90. Widgets refresh while Open
 
 Connected accounts are read when OpenFit opens, at most once an hour, or with **Update**. The first read covers 30 days.
 
-**Settings** has a backup file for workouts, plans, own exercises and imported files, and a Markdown export for an AI chat of your choice. Both are created on the device.
+**Settings → Backup and export** has a backup file for workouts, plans, own exercises and imported files, and a Markdown export for an AI chat of your choice. Both are created on the device.
 
 See [device health migration](docs/device-health-migration.md) for the retired Google integration and release requirements.
 
@@ -148,9 +148,9 @@ bunx eas-cli deploy --prod --non-interactive --environment production
 
 The [health agent](workers/health-agent/README.md) uses the personal Cloudflare account pinned in its Wrangler config.
 
-## Workout schedules
+## Workout plans
 
-Open **Workouts → Plans → New schedule** and paste a schedule or select a JPEG, PNG, WebP, or PDF up to 8 MB. Choose the output language, then select **Import schedule**. Sign-in is required for analysis. Imports save automatically on this device. Each plan has reusable workout days, and **Build manually** lets you create a template without AI. **Edit schedule** changes prescriptions, adds days and exercises, or removes entries. The previous single saved schedule migrates into this library.
+Open **Train → Plans → New plan** and paste a schedule or select a JPEG, PNG, WebP, or PDF up to 8 MB. Choose the output language, then select **Import plan**. Sign-in is required for analysis. Imports save automatically on this device. Each plan has reusable workout days, and **Build manually** lets you create a template without AI. **Edit schedule** changes prescriptions, adds days and exercises, or removes entries. The previous single saved schedule migrates into this library.
 
 **Log** opens immediately for matched strength exercises, prefills fixed sets and reps, and carries the trainer's prescription and rest instructions into notes. Review the actual weight and reps before saving a completed workout. Cardio, mobility, and stretching stay in day order as instructions. Reimport an older plan to apply the improved PDF extraction and matching.
 
