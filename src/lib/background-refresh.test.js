@@ -43,7 +43,7 @@ function runScenario(scenario) {
       openHealthSettings: async () => {},
       requestDeviceHealth: async () => {},
       canReadDeviceHealthInBackground: async () => permission,
-      readDeviceHealth: fetch,
+      readDeviceHealth: fetch, readWorkoutDetails: async (items) => items, forgetWorkoutDetails() {},
     }));
     let wearableRecords = [];
     mock.module('./src/lib/wearable-store', () => ({ listWearableRecords: async () => wearableRecords, hasWearableRecords: async () => wearableRecords.length > 0 }));

@@ -1,4 +1,4 @@
-import type { HealthSnapshot } from '@/lib/health-data';
+import type { ExerciseSummary, HealthSnapshot } from '@/lib/health-data';
 
 /**
  * In-memory snapshot cache keyed by dashboard range (days).
@@ -70,9 +70,25 @@ export function isSnapshotFresh(entry: SnapshotCacheEntry) {
   return Date.now() - entry.fetchedAt < FRESH_TTL_MS;
 }
 
+type WorkoutList = { workouts: ExerciseSummary[]; fetchedAt: number };
+const workoutLists = new Map<number, WorkoutList>();
+
+/** The last workout list for a period, however old, to show while a new one loads. */
+export const getCachedWorkouts = (days: number) => workoutLists.get(days)?.workouts ?? null;
+
+export async function loadCachedWorkouts(days: number, loader: () => Promise<ExerciseSummary[]>, force = false) {
+  const cached = workoutLists.get(days);
+  if (!force && cached && Date.now() - cached.fetchedAt < FRESH_TTL_MS) return cached.workouts;
+  const version = generation;
+  const workouts = await loader();
+  if (version === generation) workoutLists.set(days, { workouts, fetchedAt: Date.now() });
+  return workouts;
+}
+
 /** Drop everything — call on sign-out or account change. */
 export function clearSnapshotCache() {
   ++generation;
   pending.clear();
   cache.clear();
+  workoutLists.clear();
 }

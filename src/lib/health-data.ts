@@ -58,7 +58,14 @@ export type HealthSnapshot = {
   };
 };
 
-export type HealthSnapshotOptions = {
+/** What to read next to the metrics. Workout details cost several requests per workout on Android. */
+export type HealthParts = {
+  /** `list` has names, times and sources only. Defaults to `full`. */
+  workouts?: 'none' | 'list' | 'full';
+  sleep?: boolean;
+};
+
+export type HealthSnapshotOptions = HealthParts & {
   days?: number;
   /** Metric ids to load; defaults to the default rings + cards */
   metricIds?: string[];

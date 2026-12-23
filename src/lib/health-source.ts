@@ -1,10 +1,10 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { clerkSession } from './clerk-session';
-import { canReadDeviceHealthInBackground, requestDeviceHealth, readDeviceHealth } from './device-health';
+import { canReadDeviceHealthInBackground, forgetWorkoutDetails, requestDeviceHealth, readDeviceHealth, readWorkoutDetails } from './device-health';
 import { healthWindow, deviceSnapshot } from './device-health-core';
 import { DEFAULT_CARD_IDS, DEFAULT_RING_IDS } from './metric-catalog';
-import type { HealthSnapshotOptions } from './health-data';
+import type { ExerciseSummary, HealthSnapshotOptions } from './health-data';
 import { deviceProvidesMetric } from './supported-health-metrics';
 import { mergeWearables } from './wearable-merge';
 import { hasWearableRecords, listWearableRecords } from './wearable-store';
@@ -23,6 +23,7 @@ export async function connectDeviceHealth() {
   await SecureStore.setItemAsync(KEY, session.user.id, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK });
 }
 export async function disconnectDeviceHealth() {
+  forgetWorkoutDetails();
   if (Platform.OS !== 'web') await SecureStore.deleteItemAsync(KEY);
 }
 /** True when there is anything to show: the phone's health store or imported wearable records. */
@@ -38,14 +39,22 @@ export async function fetchHealthSnapshot(options: HealthSnapshotOptions = {}) {
   const { start, end } = healthWindow(Platform.OS === 'android' ? Math.min(options.days ?? 7, 30) : options.days ?? 7);
   const ids = options.metricIds ?? [...DEFAULT_RING_IDS, ...DEFAULT_CARD_IDS];
   const [result, records] = await Promise.all([
-    enabled ? readDeviceHealth(ids.filter(deviceProvidesMetric), start, end) : EMPTY_RESULT,
+    enabled ? readDeviceHealth(ids.filter(deviceProvidesMetric), start, end, { workouts: options.workouts, sleep: options.sleep }) : EMPTY_RESULT,
     listWearableRecords({ start, end }),
   ]);
   if (enabled && ((await clerkSession())?.id !== owner || !await isHealthEnabled())) throw new Error('Your health connection changed. Please try again.');
   return mergeWearables(deviceSnapshot(result, ids, start, end), records, { ids, start, end, forAi: options.forAi });
 }
+/** Adds calories, distance, heart rate and climb to workouts read with `workouts: 'list'`. */
+export async function fetchWorkoutDetails(exercises: ExerciseSummary[]) {
+  // Imported records already say everything they know.
+  const wanted = exercises.filter((item) => !(item.source && item.id.startsWith(`${item.source}:`)));
+  if (!wanted.length || !await isHealthEnabled()) return exercises;
+  const detailed = new Map((await readWorkoutDetails(wanted)).map((item) => [item.id, item]));
+  return exercises.map((item) => detailed.get(item.id) ?? item);
+}
 export async function fetchHealthMetrics(ids: string[], days: number) {
-  const snapshot = await fetchHealthSnapshot({ metricIds: ids, days });
+  const snapshot = await fetchHealthSnapshot({ metricIds: ids, days, workouts: 'none', sleep: false });
   return { metrics: snapshot.metrics, raw: snapshot.raw.rollups };
 }
 
@@ -57,7 +66,7 @@ export async function fetchBackgroundHealthMetrics(ids: string[]) {
   if (!owner || !await canReadDeviceHealthInBackground()) return null;
   const { start, end } = healthWindow(1);
   const [result, records] = await Promise.all([
-    readDeviceHealth(ids.filter(deviceProvidesMetric), start, end),
+    readDeviceHealth(ids.filter(deviceProvidesMetric), start, end, { workouts: 'none', sleep: false }),
     listWearableRecords({ start, end }).catch(() => []),
   ]);
   if (await SecureStore.getItemAsync(KEY) !== owner) return null;

@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-const state = { origins: ['example.health'], value: 0, allowed: true, sleep: false, background: false, exercise: false, granted: [], extra: [], records: {}, totals: {} };
+const state = { origins: ['example.health'], value: 0, requests: 0, allowed: true, sleep: false, background: false, exercise: false, granted: [], extra: [], records: {}, totals: {} };
 mock.module('react-native-health-connect', () => ({
   SdkAvailabilityStatus: { SDK_AVAILABLE: 3 },
   ExerciseType: { OTHER_WORKOUT: 0, BIKING: 8, HIGH_INTENSITY_INTERVAL_TRAINING: 36, RUNNING_TREADMILL: 57, STRENGTH_TRAINING: 70 },
@@ -10,8 +10,8 @@ mock.module('react-native-health-connect', () => ({
     ...(state.exercise ? [{accessType:'read',recordType:'ExerciseSession'}, {accessType:'read',recordType:'ActiveCaloriesBurned'}, {accessType:'read',recordType:'Distance'}] : []),
     ...(state.background ? [{accessType:'read',recordType:'BackgroundAccessPermission'}] : [])] : [],
   aggregateGroupByPeriod: async (request) => state.periods ? state.periods(request) : [{ startTime: '2026-09-10T00:00:00', result: { dataOrigins: state.origins, COUNT_TOTAL: state.value } }],
-  aggregateRecord: async ({ recordType }) => state.totals[recordType] ? state.totals[recordType] : recordType === 'Distance' ? { DISTANCE: { inKilometers: 5.2 }, dataOrigins: ['example.health'] } : { ACTIVE_CALORIES_TOTAL: { inKilocalories: 310 }, dataOrigins: ['example.health'] },
-  readRecords: async (type, options) => ({ records: state.records[type] ? state.records[type]
+  aggregateRecord: async ({ recordType }) => (state.requests += 1, 0) || (state.totals[recordType] ? state.totals[recordType] : recordType === 'Distance' ? { DISTANCE: { inKilometers: 5.2 }, dataOrigins: ['example.health'] } : { ACTIVE_CALORIES_TOTAL: { inKilocalories: 310 }, dataOrigins: ['example.health'] }),
+  readRecords: async (type, options) => ((state.requests += 1) && { records: state.records[type] ? state.records[type]
     : type === 'SleepSession' && Date.parse(options.timeRangeFilter.startTime) <= Date.parse('2026-09-09T23:00:00Z') ? [{startTime:'2026-09-09T23:00:00Z',endTime:'2026-09-10T08:00:00Z'}]
     : type === 'ExerciseSession' ? [{ startTime: '2026-09-10T07:00:00Z', endTime: '2026-09-10T07:45:00Z', exerciseType: 57, metadata: { id: 'w1' } }, { startTime: '2026-09-10T18:00:00Z', endTime: '2026-09-10T18:30:00Z', exerciseType: 36, title: 'Evening HIIT' }]
     : [] }),
@@ -92,4 +92,30 @@ test('a workout names its app, has heart rate and falls back to total calories',
   state.totals = { TotalCaloriesBurned: { ENERGY_TOTAL: { inKilocalories: 420 }, dataOrigins: ['x'] }, HeartRate: { BPM_AVG: 140, BPM_MAX: 171, dataOrigins: ['x'] } };
   const { exercises } = await readDeviceHealth([], ...range);
   expect(exercises[0]).toMatchObject({ caloriesKcal: 420, avgHeartRate: 140, maxHeartRate: 171, distanceKm: null, sources: ['Google Health (Fitbit)'] });
+});
+
+test('a list of workouts takes one request, and details are read once per finished workout', async () => {
+  const { readWorkoutDetails, forgetWorkoutDetails } = await import('./device-health.android');
+  forgetWorkoutDetails();
+  const range = [new Date('2026-08-12T00:00:00Z'), new Date('2026-09-10T23:00:00Z')];
+  state.allowed = true; state.exercise = true; state.extra = []; state.requests = 0;
+  state.records.ExerciseSession = Array.from({ length: 40 }, (_, i) => {
+    const start = Date.parse('2026-08-12T07:00:00Z') + i * 17 * 3_600_000;
+    return { startTime: new Date(start).toISOString(), endTime: new Date(start + 2_700_000).toISOString(), exerciseType: 57, metadata: { id: `w${i}`, dataOrigin: 'example.health' } };
+  });
+  const { exercises } = await readDeviceHealth([], ...range, { workouts: 'list', sleep: false });
+  expect(exercises).toHaveLength(40);
+  expect(exercises[0]).toMatchObject({ name: 'Treadmill run', activeMinutes: 45, caloriesKcal: null });
+  expect(state.requests).toBe(1);
+  expect((await readWorkoutDetails(exercises.slice(0, 1)))[0]).toMatchObject({ caloriesKcal: 310, distanceKm: 5.2 });
+  const once = state.requests;
+  expect(once).toBe(3); // The list, then calories and distance.
+  await readWorkoutDetails(exercises.slice(0, 1));
+  expect(state.requests).toBe(once);
+  // Another app's workout keeps what it already knows.
+  expect((await readWorkoutDetails([{ ...exercises[0], caloriesKcal: 500 }]))[0].caloriesKcal).toBe(500);
+  state.requests = 0;
+  expect((await readDeviceHealth([], ...range, { workouts: 'none', sleep: false })).exercises).toEqual([]);
+  expect(state.requests).toBe(0);
+  delete state.records.ExerciseSession; state.exercise = false;
 });

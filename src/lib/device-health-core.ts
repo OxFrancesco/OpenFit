@@ -47,6 +47,13 @@ export function overlapRatio(a: { startTime?: string; endTime?: string }, b: { s
   return longest > 0 && shared > 0 ? shared / longest : 0;
 }
 
+/** Fills the gaps of a workout. What it already says, for example from a connected account, stays. */
+export function fillWorkoutDetails(exercise: Exercise, details: Partial<Exercise>): Exercise {
+  const filled = { ...exercise };
+  for (const field of DETAIL_FIELDS) if (typeof filled[field] !== 'number') filled[field] = details[field] ?? null;
+  return filled;
+}
+
 /**
  * A watch, its phone app and Strava can all report one workout. Sessions from
  * different sources that mostly overlap are one activity. Within one source

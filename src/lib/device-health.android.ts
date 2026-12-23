@@ -6,7 +6,8 @@ import {
 import { getMetricDef } from './metric-catalog';
 import { healthAppName, healthAppNames } from './health-connect-apps';
 import { exerciseTypeName } from './health-connect-exercise-names';
-import { localDate, intervalMinutes, mergeSleepSessions, type DeviceHealthResult, type DeviceMetric } from './device-health-core';
+import type { ExerciseSummary, HealthParts } from './health-data';
+import { fillWorkoutDetails, localDate, intervalMinutes, mergeSleepSessions, type DeviceHealthResult, type DeviceMetric } from './device-health-core';
 
 export const healthSourceName = 'Health Connect';
 type AggregateMapping = { type: AggregateResultRecordType; path: string[]; scale?: number };
@@ -97,10 +98,60 @@ function mainOrigin(readings: Reading[]) {
   for (const { date, origin } of readings) days.set(origin, (days.get(origin) ?? new Set()).add(date));
   return [...days].sort((a, b) => b[1].size - a[1].size)[0]?.[0] ?? '';
 }
-export async function readDeviceHealth(ids: string[], start: Date, end: Date): Promise<DeviceHealthResult> {
+type WorkoutDetails = Pick<ExerciseSummary, 'caloriesKcal' | 'distanceKm' | 'avgHeartRate' | 'maxHeartRate' | 'elevationGainM'>;
+const NO_DETAILS: WorkoutDetails = { caloriesKcal: null, distanceKm: null, avgHeartRate: null, maxHeartRate: null, elevationGainM: null };
+/** Watches can deliver calories or heart rate some time after the workout itself. */
+const SETTLED_AFTER_MS = 6 * 60 * 60 * 1000;
+const detailsCache = new Map<string, WorkoutDetails>();
+
+/**
+ * Health Connect stores calories, distance and heart rate apart from the workout, so every
+ * workout costs several requests, and Health Connect limits how many an app may make.
+ * Ask only for workouts that are on screen or exported; finished ones are remembered.
+ */
+async function workoutDetails(startTime: string, endTime: string, allowed: ReadonlySet<string>): Promise<WorkoutDetails> {
+  const key = `${startTime}/${endTime}/${[...allowed].sort().join()}`;
+  const known = detailsCache.get(key);
+  if (known) return known;
+  let failed = false;
+  const total = async (type: AggregateResultRecordType, paths: string[][]) => {
+    const none = paths.map(() => null);
+    if (!allowed.has(type)) return none;
+    try {
+      const result = await aggregateRecord({ recordType: type, timeRangeFilter: { operator: 'between', startTime, endTime } });
+      return result.dataOrigins?.length ? paths.map(path => numberAt(result, path)) : none;
+    } catch { failed = true; return none; }
+  };
+  const [[active], [distanceKm], [avgHeartRate, maxHeartRate], [elevationGainM]] = await Promise.all([
+    total('ActiveCaloriesBurned', [['ACTIVE_CALORIES_TOTAL', 'inKilocalories']]),
+    total('Distance', [['DISTANCE', 'inKilometers']]),
+    total('HeartRate', [['BPM_AVG'], ['BPM_MAX']]),
+    total('ElevationGained', [['ELEVATION_GAINED_TOTAL', 'inMeters']]),
+  ]);
+  // Some apps, Google Health among them, write only total calories.
+  const caloriesKcal = active ?? (await total('TotalCaloriesBurned', [['ENERGY_TOTAL', 'inKilocalories']]))[0];
+  const details = { caloriesKcal, distanceKm, avgHeartRate, maxHeartRate, elevationGainM };
+  if (!failed && Date.now() - Date.parse(endTime) > SETTLED_AFTER_MS) detailsCache.set(key, details);
+  return details;
+}
+async function addDetails(exercises: ExerciseSummary[], allowed: ReadonlySet<string>) {
+  return Promise.all(exercises.map(async exercise => exercise.startTime && exercise.endTime
+    ? fillWorkoutDetails(exercise, await workoutDetails(exercise.startTime, exercise.endTime, allowed)) : exercise));
+}
+/** Adds calories, distance, heart rate and climb to workouts that were read as a list. */
+export async function readWorkoutDetails(exercises: ExerciseSummary[]) {
   await ready();
-  const allowed = new Set((await getGrantedPermissions()).filter(p => p.accessType === 'read').map(p => p.recordType));
-  const metrics: DeviceMetric[] = await Promise.all(ids.map(async id => {
+  return addDetails(exercises, await grantedTypes());
+}
+export function forgetWorkoutDetails() { detailsCache.clear(); }
+async function grantedTypes(): Promise<ReadonlySet<string>> {
+  return new Set((await getGrantedPermissions()).filter(p => p.accessType === 'read').map(p => p.recordType));
+}
+
+export async function readDeviceHealth(ids: string[], start: Date, end: Date, parts: HealthParts = {}): Promise<DeviceHealthResult> {
+  await ready();
+  const allowed = await grantedTypes();
+  const readMetric = async (id: string): Promise<DeviceMetric> => {
     const mapping = aggregates[id] ?? samples[id];
     if (!mapping) return { id, value: null, error: 'This metric is not available from Health Connect.' };
     if (!allowed.has(mapping.type)) return { id, value: null, error: 'Allow this data type in Health Connect to display it.' };
@@ -134,38 +185,23 @@ export async function readDeviceHealth(ids: string[], start: Date, end: Date): P
       const value = dailyValues.length ? dailyValues.reduce((sum, d) => sum + d.value, 0) / (getMetricDef(id)?.aggregate === 'avg' ? dailyValues.length : 1) : null;
       return { id, value, dailyValues, ...(sources.length ? { sources } : null) };
     } catch (cause) { return { id, value: null, error: cause instanceof Error ? cause.message : 'Health Connect could not read this metric.' }; }
-  }));
-  const workouts = allowed.has('ExerciseSession') ? await allRecords('ExerciseSession', start, end) : [];
-  const sleepStart = new Date(Math.max(start.getTime() - 36 * 60 * 60 * 1000, end.getTime() - 30 * 24 * 60 * 60 * 1000));
-  const sleeps = allowed.has('SleepSession') ? await allRecords('SleepSession', sleepStart, end) : [];
-  // Health Connect stores calories, distance and heart rate as separate records, so total them over each session.
-  const sessionTotals = async (type: AggregateResultRecordType, paths: string[][], w: { startTime: string; endTime: string }) => {
-    const none = paths.map(() => null);
-    if (!allowed.has(type)) return none;
-    try {
-      const result = await aggregateRecord({ recordType: type, timeRangeFilter: { operator: 'between', startTime: w.startTime, endTime: w.endTime } });
-      return result.dataOrigins?.length ? paths.map(path => numberAt(result, path)) : none;
-    } catch { return none; }
   };
-  const exercises = await Promise.all(workouts.sort((a, b) => b.startTime.localeCompare(a.startTime)).map(async w => {
-    const [[active], [distanceKm], [avgHeartRate, maxHeartRate], [elevationGainM]] = await Promise.all([
-      sessionTotals('ActiveCaloriesBurned', [['ACTIVE_CALORIES_TOTAL', 'inKilocalories']], w),
-      sessionTotals('Distance', [['DISTANCE', 'inKilometers']], w),
-      sessionTotals('HeartRate', [['BPM_AVG'], ['BPM_MAX']], w),
-      sessionTotals('ElevationGained', [['ELEVATION_GAINED_TOTAL', 'inMeters']], w),
-    ]);
-    // Some apps, Google Health among them, write only total calories.
-    const caloriesKcal = active ?? (await sessionTotals('TotalCaloriesBurned', [['ENERGY_TOTAL', 'inKilocalories']], w))[0];
+  const sleepStart = new Date(Math.max(start.getTime() - 36 * 60 * 60 * 1000, end.getTime() - 30 * 24 * 60 * 60 * 1000));
+  const [metrics, workouts, sleeps] = await Promise.all([
+    Promise.all(ids.map(readMetric)),
+    parts.workouts !== 'none' && allowed.has('ExerciseSession') ? allRecords('ExerciseSession', start, end) : [],
+    parts.sleep !== false && allowed.has('SleepSession') ? allRecords('SleepSession', sleepStart, end) : [],
+  ]);
+  const exercises = workouts.sort((a, b) => b.startTime.localeCompare(a.startTime)).map((w): ExerciseSummary => {
     const app = healthAppName(w.metadata?.dataOrigin);
     return {
       id: w.metadata?.id ?? w.startTime, name: w.title || exerciseTypeName(w.exerciseType),
       type: String(w.exerciseType), startTime: w.startTime, endTime: w.endTime,
-      activeMinutes: intervalMinutes(w.startTime, w.endTime),
-      caloriesKcal, distanceKm, steps: null, avgHeartRate, maxHeartRate, elevationGainM,
+      activeMinutes: intervalMinutes(w.startTime, w.endTime), steps: null, ...NO_DETAILS,
       ...(app ? { source: w.metadata?.dataOrigin, sources: [app] } : null),
     };
-  }));
+  });
   const nights = sleeps.map(night => ({ ...night, source: night.metadata?.dataOrigin, sourceName: healthAppName(night.metadata?.dataOrigin) ?? undefined }));
 
-  return { metrics, exercises, sleepSessions: mergeSleepSessions(nights, start, end) };
+  return { metrics, exercises: parts.workouts === 'list' ? exercises : await addDetails(exercises, allowed), sleepSessions: mergeSleepSessions(nights, start, end) };
 }
